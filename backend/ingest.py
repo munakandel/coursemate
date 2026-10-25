@@ -1,0 +1,141 @@
+"""
+Stage 2: Document ingestion.
+PDF/PPTX  ->  text (with page/slide numbers)  ->  clean  ->  chunks
+
+Try it on its own (no database needed):
+    python ingest.py ../sample_files/Lecture3.pptx
+"""
+import re
+import sys
+from collections import Counter
+from pathlib import Path
+
+import config
+
+try:
+    import pymupdf as fitz      # newer PyMuPDF
+except ImportError:
+    import fitz                 # older PyMuPDF
+from pptx import Presentation
+
+
+# ---------------------------------------------------------------- extraction
+def extract_pdf(path):
+    """Return one item per page: {"text": ..., "location": "page 3"}."""
+    items = []
+    with fitz.open(path) as doc:
+        for i, page in enumerate(doc, start=1):
+            items.append({"text": page.get_text("text"), "location": f"page {i}", "num": i})
+    return items
+
+
+def _shape_text(shape):
+    """Get text from a shape, including tables and grouped shapes."""
+    parts = []
+    if shape.has_text_frame:
+        parts.append(shape.text_frame.text)
+    if getattr(shape, "has_table", False) and shape.has_table:
+        for row in shape.table.rows:
+            parts.append(" | ".join(cell.text for cell in row.cells))
+    if shape.shape_type == 6:  # group shape
+        for sub in shape.shapes:
+            parts.append(_shape_text(sub))
+    return "\n".join(p for p in parts if p)
+
+
+def extract_pptx(path):
+    """Return one item per slide, including speaker notes."""
+    items = []
+    prs = Presentation(path)
+    for i, slide in enumerate(prs.slides, start=1):
+        texts = [_shape_text(s) for s in slide.shapes]
+        if slide.has_notes_slide:
+            notes = slide.notes_slide.notes_text_frame.text
+            if notes.strip():
+                texts.append("Notes: " + notes)
+        items.append({"text": "\n".join(t for t in texts if t), "location": f"slide {i}", "num": i})
+    return items
+
+
+# ---------------------------------------------------------------- cleaning
+def clean_text(text):
+    text = text.replace("­", "")                 # soft hyphens
+    text = re.sub(r"-\n(\w)", r"\1", text)            # re-join words split across lines
+    text = re.sub(r"[ \t]+", " ", text)
+    text = re.sub(r"\n\s*\n+", "\n", text)
+    return text.strip()
+
+
+def remove_repeated_lines(items, min_share=0.5):
+    """Drop lines (headers/footers) that appear on more than half of the pages."""
+    if len(items) < 4:
+        return items
+    key = lambda line: re.sub(r"\d+", "#", line.strip())   # "Page 3" and "Page 4" count as the same line
+    counts = Counter()
+    for it in items:
+        counts.update(set(key(l) for l in it["text"].split("\n") if l.strip()))
+    repeated = {k for k, c in counts.items() if c / len(items) > min_share and len(k) < 80}
+    for it in items:
+        it["text"] = "\n".join(l for l in it["text"].split("\n")
+                               if key(l) not in repeated and not l.strip().isdigit())
+    return items
+
+
+# ---------------------------------------------------------------- chunking
+def split_words(text, size, overlap):
+    words = text.split()
+    if len(words) <= size:
+        return [text]
+    chunks, start = [], 0
+    while start < len(words):
+        chunks.append(" ".join(words[start:start + size]))
+        if start + size >= len(words):
+            break
+        start += size - overlap
+    return chunks
+
+
+def make_chunks(path):
+    """Main entry point: file path -> list of chunk dicts ready for the vector DB."""
+    path = Path(path)
+    ext = path.suffix.lower()
+    if ext == ".pdf":
+        items = extract_pdf(path)
+    elif ext == ".pptx":
+        items = extract_pptx(path)
+    else:
+        raise ValueError("Only PDF and PPTX files are supported.")
+
+    for it in items:
+        it["text"] = clean_text(it["text"])
+    items = remove_repeated_lines(items)
+
+    chunks = []
+    for it in items:
+        text = it["text"].strip()
+        if len(text.split()) < config.MIN_CHUNK_WORDS:
+            continue
+        # PPTX: one slide = one chunk. PDF: long pages are split with overlap.
+        pieces = [text] if ext == ".pptx" else split_words(
+            text, config.PDF_CHUNK_WORDS, config.PDF_CHUNK_OVERLAP)
+        for j, piece in enumerate(pieces):
+            chunks.append({
+                "text": piece,
+                "filename": path.name,
+                "location": it["location"],
+                "num": it["num"],
+                "part": j,
+                "source": f"{path.name}, {it['location']}",
+            })
+    return chunks
+
+
+if __name__ == "__main__":
+    if len(sys.argv) < 2:
+        print("Usage: python ingest.py <file.pdf|file.pptx>")
+        sys.exit(1)
+    result = make_chunks(sys.argv[1])
+    print(f"{len(result)} chunks\n")
+    for c in result:
+        preview = c["text"][:150].replace("\n", " ")
+        print(f"[{c['source']}] ({len(c['text'].split())} words) {preview}...\n")

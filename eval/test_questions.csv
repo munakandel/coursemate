@@ -1,0 +1,21 @@
+question,in_content,expected_source
+What is A* search?,yes,"Lecture3_Search.pptx, slide 8"
+What makes a heuristic admissible?,yes,"Lecture3_Search.pptx, slide 9"
+How does breadth-first search work?,yes,"Lecture3_Search.pptx, slide 3"
+What data structure does DFS use?,yes,"Lecture3_Search.pptx, slide 4"
+What is greedy best-first search?,yes,"Lecture3_Search.pptx, slide 7"
+What are the parts of a search problem?,yes,"Lecture3_Search.pptx, slide 2"
+What is information gain in decision trees?,yes,"Chapter18_MachineLearning.pdf, page 2"
+What is overfitting and how can it be reduced?,yes,"Chapter18_MachineLearning.pdf, page 3"
+How does k-fold cross-validation work?,yes,"Chapter18_MachineLearning.pdf, page 3"
+What is the F1 score?,yes,"Chapter18_MachineLearning.pdf, page 4"
+What is the difference between supervised and unsupervised learning?,yes,"Chapter18_MachineLearning.pdf, page 1"
+What is blockchain?,no,
+How does a convolutional neural network work?,no,
+Who won the 2022 World Cup?,no,
+What is the capital of Nepal?,no,
+Explain the TCP three-way handshake.,no,
+What is a Bayesian network?,no,
+How does backpropagation compute gradients?,no,
+What is minimax with alpha-beta pruning?,no,
+How do I make pasta?,no,

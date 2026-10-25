@@ -1,0 +1,20 @@
+# Python
+venv/
+__pycache__/
+*.pyc
+# Data (each person keeps their own; don't commit course files or the vector DB)
+backend/data/uploads/*
+backend/data/chroma/*
+!backend/data/**/.gitkeep
+sample_files/*
+!sample_files/.gitkeep
+# Node
+node_modules/
+frontend/dist/
+# OS / editor
+.DS_Store
+.vscode/
+.env
+backend/data/files.json
+eval/results.csv
+*.local

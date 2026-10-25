@@ -1,0 +1,107 @@
+import { useEffect, useState } from 'react'
+import FilesPanel from './components/FilesPanel'
+import ChatPanel from './components/ChatPanel'
+import FlashcardDeck from './components/FlashcardDeck'
+import { askQuestion, deleteFile, getFiles, uploadFile, USE_MOCK } from './api'
+import './App.css'
+
+const STORAGE_KEY = 'coursemate_cards'
+const msgId = () => Math.random().toString(36).slice(2)
+
+function loadCards() {
+  try {
+    return JSON.parse(localStorage.getItem(STORAGE_KEY)) || []
+  } catch {
+    return []
+  }
+}
+
+export default function App() {
+  const [files, setFiles] = useState([])
+  const [cards, setCards] = useState(loadCards)        // {id, question, title, content, source, status}
+  const [messages, setMessages] = useState([])
+  const [loading, setLoading] = useState(false)
+  const [focusId, setFocusId] = useState(null)
+  const [tab, setTab] = useState('deck')               // mobile only: files | deck | chat
+
+  const say = (role, text, kind) => setMessages((m) => [...m, { id: msgId(), role, text, kind }])
+
+  // Save cards so a page refresh keeps the deck.
+  useEffect(() => {
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(cards)) } catch { /* storage unavailable */ }
+  }, [cards])
+
+  useEffect(() => {
+    getFiles().then((d) => setFiles(d.files)).catch((e) => say('bot', e.message, 'error'))
+  }, [])
+
+  const handleUpload = async (file) => {
+    const tempId = 'tmp_' + msgId()
+    setFiles((f) => [...f, { file_id: tempId, filename: file.name, status: 'uploading', chunks: 0 }])
+    try {
+      const saved = await uploadFile(file)
+      setFiles((f) => f.map((x) => (x.file_id === tempId ? saved : x)))
+    } catch (e) {
+      setFiles((f) => f.filter((x) => x.file_id !== tempId))
+      say('bot', `Upload failed for ${file.name}: ${e.message}`, 'error')
+    }
+  }
+
+  const handleDelete = async (file) => {
+    if (!window.confirm(`Delete ${file.filename}?`)) return
+    try {
+      await deleteFile(file.file_id)
+      setFiles((f) => f.filter((x) => x.file_id !== file.file_id))
+    } catch (e) {
+      say('bot', e.message, 'error')
+    }
+  }
+
+  const handleAsk = async (question) => {
+    say('user', question)
+    setLoading(true)
+    try {
+      const res = await askQuestion(question)
+      if (res.answerable) {
+        const newCards = res.cards.map((c) => ({ ...c, question, status: 'unread' }))
+        setCards((prev) => [...prev, ...newCards])
+        setFocusId(newCards[0].id)
+        say('bot', `${newCards.length} flashcards created. Swipe through them in the deck.`, 'success')
+        setTab('deck')
+      } else {
+        say('bot', res.message, 'refusal')
+      }
+    } catch (e) {
+      say('bot', e.message, 'error')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const toggleDone = (id) =>
+    setCards((prev) => prev.map((c) => (c.id === id ? { ...c, status: c.status === 'done' ? 'unread' : 'done' } : c)))
+
+  return (
+    <div className="app">
+      <header className="topbar">
+        <h1>Course<span>Mate</span></h1>
+        <p>Your course material, one flashcard at a time</p>
+        {USE_MOCK && <span className="mock-badge">Mock data</span>}
+      </header>
+
+      <nav className="tabs" aria-label="Sections">
+        {['files', 'deck', 'chat'].map((t) => (
+          <button key={t} className={tab === t ? 'active' : ''} onClick={() => setTab(t)}>
+            {t === 'files' ? 'Files' : t === 'deck' ? 'Flashcards' : 'Chat'}
+          </button>
+        ))}
+      </nav>
+
+      <main className={`layout show-${tab}`}>
+        <FilesPanel files={files} onUpload={handleUpload} onDelete={handleDelete} />
+        <FlashcardDeck cards={cards} focusId={focusId} onToggleDone={toggleDone} onClear={() => setCards([])} />
+        <ChatPanel messages={messages} loading={loading} onAsk={handleAsk} />
+      </main>
+    </div>
+  )
+}

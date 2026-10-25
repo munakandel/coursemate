@@ -1,0 +1,66 @@
+"""
+Stage 7: evaluate the full system through the API.
+1. Start the backend (uvicorn main:app) and upload the course files.
+2. From the eval folder run:  python run_eval.py
+Writes results.csv and prints refusal accuracy, precision/recall/F1 and source hit rate.
+Uses only the Python standard library.
+"""
+import csv
+import json
+import time
+import urllib.request
+from pathlib import Path
+
+API = "http://localhost:8000/ask"
+HERE = Path(__file__).parent
+
+
+def ask(question):
+    req = urllib.request.Request(API, data=json.dumps({"question": question}).encode(),
+                                 headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=300) as r:
+        return json.loads(r.read())
+
+
+rows = list(csv.DictReader(open(HERE / "test_questions.csv", encoding="utf-8")))
+results = []
+for i, r in enumerate(rows, 1):
+    start = time.time()
+    resp = ask(r["question"])
+    secs = round(time.time() - start, 1)
+    sources = [c["source"] for c in resp.get("cards", [])]
+    exp = r.get("expected_source", "").strip()
+    results.append({
+        "question": r["question"],
+        "in_content": r["in_content"].strip().lower() == "yes",
+        "answered": resp["answerable"],
+        "num_cards": len(sources),
+        "source_hit": (exp in sources) if (exp and resp["answerable"]) else "",
+        "seconds": secs,
+        "cards": " || ".join(f"{c['title']}: {c['content']} [{c['source']}]" for c in resp.get("cards", [])),
+    })
+    print(f"[{i}/{len(rows)}] {'ANSWER' if resp['answerable'] else 'REFUSE'} ({secs}s) {r['question']}")
+
+with open(HERE / "results.csv", "w", newline="", encoding="utf-8") as f:
+    w = csv.DictWriter(f, fieldnames=results[0].keys())
+    w.writeheader()
+    w.writerows(results)
+
+# "positive" = the system answers. A correct answer = in-content question answered.
+tp = sum(r["in_content"] and r["answered"] for r in results)
+fp = sum((not r["in_content"]) and r["answered"] for r in results)
+fn = sum(r["in_content"] and not r["answered"] for r in results)
+tn = sum((not r["in_content"]) and not r["answered"] for r in results)
+precision = tp / (tp + fp) if tp + fp else 0
+recall = tp / (tp + fn) if tp + fn else 0
+f1 = 2 * precision * recall / (precision + recall) if precision + recall else 0
+hits = [r["source_hit"] for r in results if r["source_hit"] != ""]
+
+print("\n=== Results ===")
+print(f"Accuracy (answer vs refuse): {(tp + tn) / len(results):.0%}")
+print(f"Answered in-content: {tp}/{tp + fn}   Wrongly answered out-of-content: {fp}/{fp + tn}")
+print(f"Precision {precision:.2f}  Recall {recall:.2f}  F1 {f1:.2f}")
+if hits:
+    print(f"Expected source among the cards: {sum(hits)}/{len(hits)} ({sum(hits) / len(hits):.0%})")
+print(f"Average response time: {sum(r['seconds'] for r in results) / len(results):.1f}s")
+print("Per-question details saved to eval/results.csv (use the 'cards' column for faithfulness scoring)")

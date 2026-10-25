@@ -1,0 +1,9 @@
+# All free and open source
+fastapi>=0.110          # REST API
+uvicorn[standard]>=0.27 # runs the API server
+python-multipart        # lets FastAPI accept file uploads
+pymupdf>=1.24           # PDF text extraction (import name: fitz)
+python-pptx>=0.6.23     # PPTX text extraction
+chromadb>=0.5           # local vector database
+sentence-transformers>=2.7  # local embedding models
+ollama>=0.3             # Python client for the local Ollama LLM
