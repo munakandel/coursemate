@@ -24,8 +24,16 @@ export default function App() {
   const [focusId, setFocusId] = useState(null)
   const [tab, setTab] = useState('deck')               // mobile only: files | deck | chat
   const uploadQueue = useRef(Promise.resolve())        // uploads run one after another
+  const [toasts, setToasts] = useState([])             // small popups for upload problems  
   const say = (role, text, kind) => setMessages((m) => [...m, { id: msgId(), role, text, kind }])
 
+  // Show a popup in the corner; it closes by itself after 5 seconds.
+  const closeToast = (id) => setToasts((t) => t.filter((x) => x.id !== id))
+  const showToast = (text) => {
+    const id = msgId()
+    setToasts((t) => [...t, { id, text }])
+    setTimeout(() => closeToast(id), 10000)
+  }
   // Save cards so a page refresh keeps the deck.
   useEffect(() => {
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify(cards)) } catch { /* storage unavailable */ }
@@ -48,7 +56,7 @@ export default function App() {
         setFiles((f) => f.map((x) => (x.file_id === tempId ? saved : x)))
       } catch (e) {
         setFiles((f) => f.filter((x) => x.file_id !== tempId))
-        say('bot', `Upload failed for ${file.name}: ${e.message}`, 'error')
+        showToast(`${file.name}: ${e.message}`)
       }
     })
   }
@@ -108,6 +116,13 @@ export default function App() {
         <FlashcardDeck cards={cards} focusId={focusId} onToggleDone={toggleDone} onClear={() => setCards([])} />
         <ChatPanel messages={messages} loading={loading} onAsk={handleAsk} />
       </main>
-    </div>
-  )
+      <div className="toasts" aria-live="polite">
+        {toasts.map((t) => (
+          <div key={t.id} className="toast" role="alert">
+            <span>{t.text}</span>
+            <button onClick={() => closeToast(t.id)} aria-label="Close">✕</button>
+          </div>
+        ))}
+      </div>
+    </div>)
 }

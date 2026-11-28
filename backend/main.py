@@ -3,8 +3,8 @@ CourseMate API (follows docs/API_CONTRACT.md).
 Run:   uvicorn main:app --reload
 Docs:  http://localhost:8000/docs
 """
+import hashlib
 import json
-import shutil
 import threading
 import uuid
 from pathlib import Path
@@ -62,6 +62,32 @@ def remove_file(file_id):
         save_files([f for f in load_files() if f["file_id"] != file_id])
 
 
+
+# ---------------------------------------------------------------- duplicate check
+def file_hash(path):
+    """Fingerprint of the file's bytes: identical files give the same hash, even if renamed."""
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for block in iter(lambda: fh.read(1024 * 1024), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def add_missing_hashes():
+    """Files uploaded before the duplicate check get their fingerprint once, at startup."""
+    files = load_files()
+    changed = False
+    for f in files:
+        saved = config.UPLOAD_DIR / f"{f['file_id']}_{f['filename']}"
+        if "hash" not in f and saved.exists():
+            f["hash"] = file_hash(saved)
+            changed = True
+    if changed:
+        save_files(files)
+
+
+add_missing_hashes()
+
 # ---------------------------------------------------------------- endpoints
 @app.get("/health")
 def health():
@@ -76,11 +102,24 @@ def upload(file: UploadFile = File(...)):
 
     file_id = "f_" + uuid.uuid4().hex[:6]
     saved = config.UPLOAD_DIR / f"{file_id}_{name}"
-    with saved.open("wb") as out:
-        shutil.copyfileobj(file.file, out)
+    digest = hashlib.sha256()
+    with saved.open("wb") as out:                  # save the file and fingerprint it at the same time
+        for block in iter(lambda: file.file.read(1024 * 1024), b""):
+            digest.update(block)
+            out.write(block)
 
-    entry = {"file_id": file_id, "filename": name, "status": "indexing", "chunks": 0}
-    add_file(entry)
+    entry = {"file_id": file_id, "filename": name, "status": "indexing", "chunks": 0,
+             "hash": digest.hexdigest()}
+    with _files_lock:                              # check and add in one step, so two copies can't both get in
+        files = load_files()
+        same = next((f for f in files if f.get("hash") == entry["hash"]
+                     and f["status"] in ("ready", "indexing")), None)
+        if not same:
+            save_files(files + [entry])
+    if same:
+        saved.unlink()                             # throw away the duplicate copy
+        return JSONResponse(status_code=409, content={
+            "error": f"Already uploaded as {same['filename']}."})
     try:
         chunks = ingest.make_chunks(saved)
         for c in chunks:  # show the original file name in sources, not the saved name
