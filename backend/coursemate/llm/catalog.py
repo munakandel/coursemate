@@ -18,14 +18,14 @@ SETTING = "llm_model"
 # Ordered by recommendation. Times are measured on a laptop CPU without a graphics card
 # (benchmark: 5 cards about a topic, plus one factual question); a GPU is ~10x faster.
 CATALOG = [
-    {"name": "qwen2.5:7b", "label": "Qwen 2.5 7B", "tier": "Best quality for the wait", "speed": "slow",
+    {"name": "qwen2.5:7b", "label": "Qwen 2.5 7B", "tier": "Default, best quality for the wait", "speed": "slow",
      "ram_gb": 8, "recommended": True, "time": "~5 min for 5 cards",
      "best_for": "All cards on-topic, full-sentence answers, correct citations; answered the "
                  "A* optimality question correctly. The best choice if you can wait."},
-    {"name": "llama3.2:3b", "label": "Llama 3.2 3B", "tier": "Fast default", "speed": "medium",
+    {"name": "llama3.2:3b", "label": "Llama 3.2 3B", "tier": "Faster, weaker", "speed": "medium",
      "ram_gb": 4, "time": "~2 min for 5 cards",
-     "best_for": "Twice as fast as the 7B models and fine for simple questions, but some "
-                 "answers are fragments and it sometimes refuses questions it could answer."},
+     "best_for": "Twice as fast as the 7B models and fine for simple definitions, but some "
+                 "answers are fragments and it refuses yes/no questions it could answer."},
     {"name": "phi4", "label": "Phi-4 14B", "tier": "Highest quality, very slow", "speed": "very slow",
      "ram_gb": 16, "time": "~8 min for 5 cards",
      "best_for": "The most accurate, complete answers in our test. Needs 16 GB RAM; worth it "

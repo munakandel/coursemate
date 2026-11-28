@@ -39,7 +39,9 @@ coursemate/
 │   ├── demo_questions.csv      22 in-content + 12 off-topic questions for demo_files/
 │   ├── compare_embeddings.py   compares embedding models on the demo set
 │   ├── tune_threshold.py       picks the best relevance threshold
-│   └── run_eval.py             full evaluation (accuracy, F1, source hit rate)
+│   ├── run_eval.py             full evaluation (accuracy, F1, source hit rate)
+│   ├── benchmark.py            answer quality: search vs. the exact pages, per model
+│   └── benchmark_questions.json  15 questions with the pages and key points each needs
 ├── demo_files/                 small AI lecture files for testing
 └── docs/API_CONTRACT.md        agreed request/response formats
 ```
@@ -67,7 +69,7 @@ Open http://localhost:5173, start a conversation, attach files from `demo_files/
 
 ## First-time setup
 1. Install Python 3.11, Node.js 20 LTS, Git and Ollama (all free).
-2. `ollama pull llama3.2:3b` (and optionally `ollama pull qwen2.5:7b` for better cards; see *Choosing a model*)
+2. `ollama pull qwen2.5:7b` (the default; about 5 GB). On a laptop with less than 8 GB of RAM, `ollama pull llama3.2:3b` instead: CourseMate uses it when Qwen isn't installed. See *Choosing a model*.
 3. Backend environment:
    ```bash
    cd backend
@@ -86,7 +88,7 @@ See the CourseMate Build Guide (Word) for full step-by-step instructions.
 1. **Ingest.** PDF pages and PPTX slides are cleaned and split into chunks of about 180 words, which fits the embedding model's window. Cleaning removes headers and footers and normalises math look-alike characters, so `A∗` becomes `A*`.
 2. **Retrieve.** Hybrid search runs over the files attached to the conversation: vector similarity (`BAAI/bge-small-en-v1.5`) and BM25 keyword scores are combined with Reciprocal Rank Fusion. Slide build-ups (page 29 = page 28 + one bullet) are merged so the top 5 results are distinct.
 3. **Refuse or answer.** If the best similarity is below `RELEVANCE_THRESHOLD`, CourseMate refuses. Exercise slides that only pose questions are never used as evidence.
-4. **Generate.** The model chosen in the top bar (default `llama3.2:3b`) writes 2–5 cards, or exactly the number asked for, as schema-constrained JSON, citing the numbered evidence block. Cards citing anything that wasn't retrieved are dropped.
+4. **Generate.** The model chosen in the top bar (default `qwen2.5:7b`) writes 2–5 cards, or exactly the number asked for, as schema-constrained JSON, citing every numbered evidence block it uses (a card comparing two lectures cites both). Citations of anything that wasn't retrieved are dropped, and so is a card left with none.
 
 Follow-up questions are rewritten into standalone questions ("Is it optimal?" becomes "Is A* search optimal?") before searching.
 
@@ -117,14 +119,36 @@ On `eval/demo_questions.csv` (22 in-content, 12 off-topic questions):
 
 bge ranks slightly better; MiniLM leaves a wider gap between answerable and off-topic questions, so its refusals are more forgiving on unfamiliar material. Re-run the comparison on your own course files when you can.
 
+### Answer-quality benchmark
+
+`eval/benchmark.py` asks 15 questions about `demo_files/`: definitions, comparisons (some across lectures), questions whose caveat is on another page, and 3 the files can't answer. Each answerable question runs twice: with CourseMate's own search, and with the exact pages the answer needs. If answers are good with the exact pages but poor with search, retrieval is the problem; if they are poor both ways, the prompt or the model is. It indexes the demo files into `eval/.benchmark_data/` (never your app data) and needs Ollama running:
+
+```bash
+cd eval
+..\backend\venv\Scripts\python benchmark.py --models llama3.2:3b qwen2.5:7b
+```
+
+Results go to `eval/results/`: scores (`.csv`), every card with its evidence (`.md`), and the raw run (`.json`; `--rescore` re-applies changed key-point patterns without calling a model). Key points are matched by simple patterns, so read the cards too.
+
+Results on a laptop CPU (Nov 2026), with multi-source citations:
+
+| model | evidence | right answer / refusal | needed pages found | needed pages cited | key points | avg time |
+|---|---|---|---|---|---|---|
+| `llama3.2:3b` | search | 12/15 | 96% | 54% | 54% | 22 s |
+| `llama3.2:3b` | exact pages | 9/12 | – | 71% | 60% | 16 s |
+| `qwen2.5:7b` | search | 15/15 | 96% | 92% | 79% | 43 s |
+| `qwen2.5:7b` | exact pages | 12/12 | – | 100% | 81% | 27 s |
+
+What it shows: search finds the needed pages (96%), so retrieval is not the bottleneck; the model is. `llama3.2:3b` refuses some yes/no questions even when handed the exact page ("Is A* guaranteed to find the least-cost path?"), and scores no better with the exact pages than with search. `qwen2.5:7b` answers every question it should, refuses the three it should, and cites the right pages. No model tried, including `llama3.1:8b` and `phi4` (14B), draws a conclusion the slides don't state, such as A* with h = 0 ranking paths like lowest-cost-first. Instead they repeat the nearby "when arc costs are equal" sentence, which is wrong for A*. Allowing the model to draw conclusions didn't fix that and made `llama3.2:3b` invent a Dijkstra complexity, so the prompt still says "only state what the context says". Catching cards their cited page doesn't support needs a separate check.
+
 ## Choosing a model
 
 The **Model** menu in the top bar lists the Ollama models CourseMate knows, marks the ones installed on this computer (others are greyed out with the `ollama pull` command to get them), and saves the choice per computer. **Which model?** explains the trade-offs, measured on a laptop CPU for 5 cards:
 
 | model | time | result |
 |---|---|---|
-| `qwen2.5:7b` ★ | ~5 min | all cards on-topic, full sentences, correct |
-| `llama3.2:3b` (default) | ~2 min | fast; some fragment answers, occasional refusals |
+| `qwen2.5:7b` ★ (default) | ~5 min | all cards on-topic, full sentences, correct |
+| `llama3.2:3b` | ~2 min | fast; some fragment answers, occasional refusals |
 | `phi4` (14B) | ~8 min | most accurate; needs 16 GB RAM |
 | `llama3.1:8b` | ~4 min | correct but terse |
 | `deepseek-r1:7b` | ~5 min | reasoning model; vague for flashcards |

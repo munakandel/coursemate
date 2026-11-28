@@ -18,14 +18,16 @@ Rules:
 - If the context does not contain information for this, return exactly: {{"answerable": false}}
 - {count_rule}
 - Each card tests ONE fact, and every card tests a DIFFERENT fact. Never repeat a question.
+- When the request compares or connects ideas, a card may state how they relate, using the
+  blocks for each idea.
 - "front" is a standalone study question ending with "?"; "back" is its answer.
 - Each answer is at most {max_w} words and is a complete sentence.
-- Each card's "source" is the NUMBER of the context block it came from, e.g. 2 for block [2].
+- Each card's "sources" lists the NUMBER of every context block it uses, e.g. [2] or [1, 3].
 - Only state what the context actually says. Do not use outside knowledge. Do not invent sources.
 - Never add numbers, formulas or complexities that are not written in the context.
 {coverage_rule}
 Return JSON only, in this format:
-{{"answerable": true, "cards": [{{"front": "...?", "back": "...", "source": 1}}]}}
+{{"answerable": true, "cards": [{{"front": "...?", "back": "...", "sources": [1]}}]}}
 {history}
 Context:
 {context}
@@ -46,9 +48,9 @@ CARD_SCHEMA = {
                 "properties": {
                     "front": {"type": "string"},
                     "back": {"type": "string"},
-                    "source": {"type": "integer"},
+                    "sources": {"type": "array", "items": {"type": "integer"}, "minItems": 1},
                 },
-                "required": ["front", "back", "source"],
+                "required": ["front", "back", "sources"],
             },
         },
     },
@@ -207,7 +209,7 @@ def generate_cards(question, hits, history=None, mode="question", count=None, av
         missing = count - len(cards)
         if missing <= 0:
             break
-        cited = {c["source"] for c in cards}
+        cited = {source for c in cards for source in c["sources"]}
         # Prefer blocks no card cites yet; one dense slide can still hold more facts.
         fresh = [h for h in hits if h["source"] not in cited] or hits
         extra = attempt(missing, fresh, avoid + cards, False)

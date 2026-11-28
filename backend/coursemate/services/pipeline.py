@@ -172,4 +172,4 @@ def success_message(request, label, cards):
         text += f" (you asked for {request.count}; the sources only supported {made} distinct ones)"
     if request.clamped_from:
         text += f" (I make at most {config.MAX_REQUESTED_CARDS} at a time)"
-    return text + ". Sources: " + "; ".join(sorted({card["source"] for card in cards}))
+    return text + ". Sources: " + "; ".join(sorted({source for card in cards for source in card["sources"]}))

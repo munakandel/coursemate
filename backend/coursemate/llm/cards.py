@@ -1,8 +1,8 @@
 """
 Checking the model's cards before they reach the student.
 
-A card survives only if it is well formed, cites a context block that was actually
-retrieved, is not a repeat (same question, a rephrasing, or the same answer) of a card
+A card survives only if it is well formed, cites at least one context block that was
+actually retrieved (a card comparing two passages cites both), is not a repeat (same question, a rephrasing, or the same answer) of a card
 in this batch or the chat, does not merely repeat its question, and is more than a
 bare "Yes"/"No". Long answers are trimmed at a sentence boundary.
 """
@@ -35,6 +35,21 @@ def resolve_source(cited, hits):
             wanted = _normalize(text)
             return next((h for h in hits if _normalize(h["source"]) == wanted), None)
     return hits[index - 1] if 1 <= index <= len(hits) else None
+
+
+# A card that combines several blocks shows them as one label: "A.pdf, page 3; B.pdf, page 9".
+SOURCE_SEPARATOR = "; "
+
+
+def resolve_sources(cited, hits):
+    """The distinct retrieved hits a card cites, in order. `cited` is one citation or a
+    list ("sources": [1, 3]); citations that point at nothing retrieved are dropped."""
+    found = []
+    for item in cited if isinstance(cited, list) else [cited]:
+        hit = resolve_source(item, hits)
+        if hit is not None and all(hit is not other for other in found):
+            found.append(hit)
+    return found
 
 
 def trim_answer(text, max_words=config.MAX_CARD_WORDS):
@@ -93,8 +108,8 @@ def validate(data, hits, require_file_coverage=False, limit=None, avoid=()):
             continue
         if _BARE_ANSWER.match(str(c["back"])):       # "No" / "Yes" / one word: teaches nothing
             continue                                 # ("Security analytics" is a fine answer)
-        hit = resolve_source(c.get("source"), hits)
-        if hit is None:                              # invented or out-of-range citation
+        cited = resolve_sources(c.get("sources", c.get("source")), hits)
+        if not cited:                                # invented or out-of-range citations only
             continue
         front = str(c["front"]).strip()
         back_key = card_key(c["back"])
@@ -106,20 +121,22 @@ def validate(data, hits, require_file_coverage=False, limit=None, avoid=()):
         seen_fronts.add(card_key(front))
         seen_backs.add(back_key)
         cards.append({"front": front, "back": trim_answer(c["back"]),
-                      "source": hit["source"], "source_url": hit.get("source_url"),
-                      "file_id": hit.get("file_id")})
+                      "source": SOURCE_SEPARATOR.join(h["source"] for h in cited),
+                      "sources": [h["source"] for h in cited],
+                      "source_url": next((h["source_url"] for h in cited if h.get("source_url")), None),
+                      "file_ids": {h.get("file_id") for h in cited}})
     if not cards:
         return None
     required_file_ids = {h.get("file_id") for h in hits if h.get("file_id")}
     if require_file_coverage and len(required_file_ids) <= limit:
-        if not required_file_ids.issubset(card["file_id"] for card in cards):
+        if not required_file_ids.issubset(set().union(*(card["file_ids"] for card in cards))):
             return None
         cards = _keep_every_file(cards, required_file_ids, limit)
     # With fewer cards asked for than there are files, coverage cannot be met; the
     # first `limit` valid cards are kept.
     cards = cards[:limit]
     for card in cards:
-        card.pop("file_id")
+        card.pop("file_ids")
     return {"answerable": True, "cards": cards}
 
 
@@ -131,8 +148,8 @@ def _keep_every_file(cards, file_ids, limit):
     """
     keep = {}
     for i, card in enumerate(cards):
-        if card["file_id"] in file_ids:
-            keep.setdefault(card["file_id"], i)
+        for file_id in card["file_ids"] & file_ids:
+            keep.setdefault(file_id, i)
     keep = set(keep.values())
     for i in range(len(cards)):
         if len(keep) >= limit:

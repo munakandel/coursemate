@@ -1,0 +1,193 @@
+[
+  {
+    "id": "astar_vs_lcfs",
+    "kind": "comparison",
+    "question": "How does A* build on lowest-cost-first search, and when do they rank paths the same way?",
+    "needs": [
+      {"file": "03_Uninformed_Search.pdf", "pages": [28, 31]},
+      {"file": "04_Heuristic_Search_Astar.pdf", "pages": [21, 25]}
+    ],
+    "points": [
+      {"point": "lowest-cost-first ranks paths by the cost so far",
+       "patterns": ["ordered by (the )?(path )?cost", "lowest[- ]cost(-first)? (search )?(selects|ranks|orders|picks|uses)", "cost (already )?(spent|so far)", "by (its |their )?path cost", "(only|solely) (considers |uses |on |by )?(the )?(path )?cost"]},
+      {"point": "A* adds a heuristic estimate of the cost to go: f(p) = cost(p) + h(p)",
+       "patterns": ["cost\\(p\\) ?\\+ ?h\\(p\\)", "f\\(p\\)", "(adds?|plus|and) (a |the )?heuristic", "estimate[sd]? (of )?(the )?(remaining|cost to)"]},
+      {"point": "with h = 0 they rank paths the same way",
+       "patterns": ["h(\\(p\\)|\\(n\\))? ?= ?0", "heuristic (is |of |equal to |equals )?(zero|0)", "zero heuristic", "h is (zero|0)"]}
+    ]
+  },
+  {
+    "id": "bestfirst_vs_astar",
+    "kind": "comparison",
+    "question": "How does best-first search differ from A* search in choosing which path to expand?",
+    "needs": [
+      {"file": "04_Heuristic_Search_Astar.pdf", "pages": [17, 19]},
+      {"file": "04_Heuristic_Search_Astar.pdf", "pages": [21, 25]}
+    ],
+    "points": [
+      {"point": "best-first uses only the heuristic h",
+       "patterns": ["minimal h", "ordered by h\\b", "h-value", "only (the )?(h|heuristic)", "heuristic (value )?(only|alone)", "closest to a goal"]},
+      {"point": "A* uses path cost plus heuristic",
+       "patterns": ["cost\\(p\\) ?\\+ ?h\\(p\\)", "f\\(p\\)", "path cost and (the )?heuristic", "both (the )?(path )?cost"]}
+    ]
+  },
+  {
+    "id": "dfs_vs_bfs",
+    "kind": "comparison",
+    "question": "How do depth-first and breadth-first search differ in how they treat the frontier?",
+    "needs": [
+      {"file": "03_Uninformed_Search.pdf", "pages": [10, 10]},
+      {"file": "03_Uninformed_Search.pdf", "pages": [19, 19]}
+    ],
+    "points": [
+      {"point": "depth-first: frontier is a stack", "patterns": ["stack"]},
+      {"point": "breadth-first: frontier is a queue", "patterns": ["queue"]},
+      {"point": "depth-first selects the last added; breadth-first the earliest",
+       "patterns": ["last (elements? |paths? |nodes? )?added", "earliest", "first (elements? |paths? |nodes? )?added"]}
+    ]
+  },
+  {
+    "id": "qlearning_vs_value_iteration",
+    "kind": "comparison",
+    "question": "How does Q-learning relate to asynchronous value iteration?",
+    "needs": [
+      {"file": "08_Markov_Decision_Processes.pdf", "pages": [68, 69]},
+      {"file": "09_Reinforcement_Learning.pdf", "pages": [35, 38]}
+    ],
+    "points": [
+      {"point": "both update Q[s, a]", "patterns": ["Q\\[s, ?a\\]", "Q[- ]values?", "Q\\(s, ?a\\)"]},
+      {"point": "Q-learning uses experience instead of a known model",
+       "patterns": ["experience", "empirical", "(without|no|not) (knowing |know |need(ing)? )?(the |a )?model", "observ"]},
+      {"point": "it uses a learning rate / TD update", "patterns": ["α", "alpha", "learning rate", "\\bTD\\b", "temporal difference"]}
+    ]
+  },
+  {
+    "id": "bayes_derivation",
+    "kind": "comparison",
+    "question": "How is Bayes' theorem derived from the chain rule?",
+    "needs": [
+      {"file": "07_Probability.pdf", "pages": [91, 95]}
+    ],
+    "points": [
+      {"point": "P(h and e) can be written two ways",
+       "patterns": ["P\\(h ?(∧|\\^|and|,) ?e\\)", "conjunction", "commutativ"]},
+      {"point": "P(h|e) * P(e) = P(e|h) * P(h)", "patterns": ["P\\(e ?\\| ?h\\)"]},
+      {"point": "divide by P(e)", "patterns": ["divid"]}
+    ]
+  },
+  {
+    "id": "admissible_heuristic",
+    "kind": "definition",
+    "question": "What is an admissible heuristic?",
+    "needs": [
+      {"file": "04_Heuristic_Search_Astar.pdf", "pages": [4, 8]}
+    ],
+    "points": [
+      {"point": "never overestimates (an underestimate)",
+       "patterns": ["underestimate", "never overestimate", "not overestimate", "less than or equal", "≤"]},
+      {"point": "of the actual cost of a path to a goal",
+       "patterns": ["(actual|true|real) cost", "cost of (a|the) (least-cost |shortest |cheapest )?path"]}
+    ]
+  },
+  {
+    "id": "csp_definition",
+    "kind": "definition",
+    "question": "What is a constraint satisfaction problem?",
+    "needs": [
+      {"file": "05_Constraint_Satisfaction.pdf", "pages": [2, 4]}
+    ],
+    "points": [
+      {"point": "variables", "patterns": ["variable"]},
+      {"point": "each with a domain", "patterns": ["domain"]},
+      {"point": "a solution is a total assignment satisfying all constraints",
+       "patterns": ["satisf(y|ies) all (the )?constraints", "total assignment", "assignment.{0,40}satisf"]}
+    ]
+  },
+  {
+    "id": "discount_factor",
+    "kind": "definition",
+    "question": "What is the discount factor in a Markov decision process?",
+    "needs": [
+      {"file": "08_Markov_Decision_Processes.pdf", "pages": [12, 12]}
+    ],
+    "points": [
+      {"point": "gamma", "patterns": ["γ", "gamma"]},
+      {"point": "between 0 and 1", "patterns": ["0 ?≤ ?γ ?≤ ?1", "between 0 and 1", "0 and 1"]},
+      {"point": "later rewards count less", "patterns": ["future", "later", "r1 ?\\+ ?γ ?r2", "weigh", "less"]}
+    ]
+  },
+  {
+    "id": "qlearning_update",
+    "kind": "definition",
+    "question": "How does Q-learning update its Q-values?",
+    "needs": [
+      {"file": "09_Reinforcement_Learning.pdf", "pages": [35, 39]}
+    ],
+    "points": [
+      {"point": "learning rate alpha", "patterns": ["α", "alpha", "learning rate"]},
+      {"point": "target r + gamma * max Q[s', a']", "patterns": ["r ?\\+ ?γ", "reward plus", "max"]},
+      {"point": "from an experience <s, a, r, s'>", "patterns": ["experience", "observ"]}
+    ]
+  },
+  {
+    "id": "astar_optimality_conditions",
+    "kind": "caveat",
+    "question": "Is A* guaranteed to find the least-cost path?",
+    "needs": [
+      {"file": "04_Heuristic_Search_Astar.pdf", "pages": [37, 40]}
+    ],
+    "points": [
+      {"point": "only if the branching factor is finite", "patterns": ["branching factor", "finite branching"]},
+      {"point": "arc costs bounded above zero",
+       "patterns": ["bounded above zero", "(greater|more) than (zero|0|ϵ|ε|epsilon)", "above (zero|0)", "positive"]},
+      {"point": "h is a nonnegative underestimate", "patterns": ["underestimate", "admissible", "never overestimate", "nonnegative"]}
+    ]
+  },
+  {
+    "id": "dfs_completeness",
+    "kind": "caveat",
+    "question": "Is depth-first search guaranteed to find a solution if one exists?",
+    "needs": [
+      {"file": "03_Uninformed_Search.pdf", "pages": [32, 33]}
+    ],
+    "points": [
+      {"point": "no: depth-first search is not complete",
+       "patterns": ["not (guaranteed|complete)", "isn't (guaranteed|complete)", "no guarantee", "incomplete", "\\bno\\b"]},
+      {"point": "it may not halt (infinite paths, cycles)", "patterns": ["halt", "terminat", "infinite", "cycle", "loop"]}
+    ]
+  },
+  {
+    "id": "qlearning_convergence",
+    "kind": "caveat",
+    "question": "Does Q-learning always converge to an optimal policy?",
+    "needs": [
+      {"file": "09_Reinforcement_Learning.pdf", "pages": [40, 41]}
+    ],
+    "points": [
+      {"point": "it converges to an optimal policy", "patterns": ["converge"]},
+      {"point": "only if it tries each action in each state enough",
+       "patterns": ["each action in (each|every) state", "every action in every state", "enough", "explor"]}
+    ]
+  },
+  {
+    "id": "dijkstra_fibonacci",
+    "kind": "unanswerable",
+    "question": "What is the time complexity of Dijkstra's algorithm with a Fibonacci heap?",
+    "needs": [],
+    "points": []
+  },
+  {
+    "id": "alphago_mcts",
+    "kind": "unanswerable",
+    "question": "How does Monte Carlo tree search choose moves in AlphaGo?",
+    "needs": [],
+    "points": []
+  },
+  {
+    "id": "capital_of_nepal",
+    "kind": "unanswerable",
+    "question": "What is the capital of Nepal?",
+    "needs": [],
+    "points": []
+  }
+]

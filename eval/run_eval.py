@@ -48,7 +48,7 @@ for i, r in enumerate(rows, 1):
     start = time.time()
     resp = ask(r["question"])
     secs = round(time.time() - start, 1)
-    sources = [c["source"] for c in resp.get("cards", [])]
+    sources = [s for c in resp.get("cards", []) for s in c["source"].split("; ")]   # a card may cite several
     exp = r.get("expected_source", "").strip()
     results.append({
         "question": r["question"],

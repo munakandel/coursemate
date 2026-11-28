@@ -21,3 +21,5 @@ backend/data/coursemate.db
 backend/data/coursemate.db-*
 eval/results.csv
 *.local
+eval/.benchmark_data/
+eval/results/

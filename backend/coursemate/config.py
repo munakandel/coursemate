@@ -76,7 +76,7 @@ BROAD_CHUNKS_PER_FILE = 4    # balanced coverage for "generate flashcards" reque
 BROAD_MAX_CHUNKS = 12
 
 # --- LLM (free, local via Ollama) ---
-LLM_MODEL = "llama3.2:3b"
+LLM_MODEL = "qwen2.5:7b"
 LLM_TEMPERATURE = 0.2        # low = more factual, less creative
 LLM_NUM_CTX = 8192           # context window; a 12-chunk study set needs ~4-5k tokens
 HISTORY_QUESTIONS = 4        # earlier student questions given to the model

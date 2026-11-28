@@ -56,7 +56,8 @@ def test_installed_models_are_marked_and_missing_ones_say_how_to_get_them(machin
 
 
 def test_current_model_falls_back_sensibly(machine, monkeypatch):
-    assert catalog.current() == config.LLM_MODEL == "llama3.2:3b"
+    # The default (qwen2.5:7b) isn't installed here: the first installed catalog model is used.
+    assert config.LLM_MODEL == "qwen2.5:7b" and catalog.current() == "llama3.2:3b"
     catalog.select("llama3.1")                                       # an alias is fine
     assert catalog.current() == "llama3.1"
     db.set_setting(catalog.SETTING, "qwen2.5:7b")                   # saved, but since uninstalled

@@ -40,7 +40,8 @@ def test_validate_keeps_good_cards_and_fills_source_from_the_hit():
     result = cards.validate({"answerable": True, "cards": [card(3)]}, HITS)
     assert result["answerable"]
     assert result["cards"] == [{"front": "What is A*?", "back": "It says A* is What clearly.",
-                                "source": "Notes.pptx, slide 3", "source_url": "https://x.test"}]
+                                "source": "Notes.pptx, slide 3", "sources": ["Notes.pptx, slide 3"],
+                                "source_url": "https://x.test"}]
 
 
 def test_validate_drops_invented_sources_duplicates_and_bare_yes_no():
@@ -157,3 +158,32 @@ def test_coverage_is_not_required_when_fewer_cards_than_files_are_asked_for():
     data = {"answerable": True, "cards": [card(1), card(3, front="Another?")]}
     result = cards.validate(data, HITS, require_file_coverage=True, limit=1)
     assert [c["source"] for c in result["cards"]] == ["Lecture.pdf, page 1"]
+
+
+def test_a_card_can_cite_every_block_it_combines():
+    data = {"answerable": True, "cards": [
+        {"front": "How do A and B differ?", "back": "A ranks by cost while B adds an estimate.",
+         "sources": [1, 3, 9, 1]},                       # 9 was never retrieved; 1 is repeated
+    ]}
+    card = cards.validate(data, HITS)["cards"][0]
+    assert card["sources"] == ["Lecture.pdf, page 1", "Notes.pptx, slide 3"]
+    assert card["source"] == "Lecture.pdf, page 1; Notes.pptx, slide 3"
+    assert card["source_url"] == "https://x.test"           # the first cited block with a link
+
+
+def test_a_card_citing_only_unretrieved_blocks_is_dropped():
+    data = {"answerable": True, "cards": [{"front": "What is A*?", "back": "A search method.", "sources": [7, 8]}]}
+    assert cards.validate(data, HITS) is None
+
+
+def test_one_card_citing_both_files_covers_both():
+    data = {"answerable": True, "cards": [
+        {"front": "How do the two files relate?", "back": "The notes extend the lecture's method.", "sources": [1, 3]},
+    ]}
+    assert cards.validate(data, HITS, require_file_coverage=True)["answerable"]
+
+
+def test_prompt_asks_for_every_cited_block():
+    prompt = generator.build_prompt("How does A* relate to BFS?", HITS)
+    assert '"sources": [1]' in prompt and "[1, 3]" in prompt
+    assert generator.CARD_SCHEMA["properties"]["cards"]["items"]["required"] == ["front", "back", "sources"]
