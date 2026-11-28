@@ -16,6 +16,7 @@ import generator
 import google_drive
 import ingest
 import retriever
+import models
 import understand
 import webpage
 
@@ -37,6 +38,24 @@ def require_conversation(conversation_id):
     if not conversation:
         raise HTTPException(status_code=404, detail="Conversation not found")
     return conversation
+
+
+class ModelChoice(BaseModel):
+    name: str
+
+
+@app.get("/models")
+def list_models():
+    """Catalog of chat models with installed flags, guidance and the current choice."""
+    return models.list_models()
+
+
+@app.put("/models/selected")
+def select_model(body: ModelChoice):
+    try:
+        return {"selected": models.select(body.name)}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @app.get("/health")
@@ -406,12 +425,15 @@ def ask(body: Question):
             request = understand.Request("topic_set", question, topic=topic, count=request.count,
                                          more=True, clamped_from=request.clamped_from)
 
+    model = models.current()
+
     # 2. Resolve follow-ups. History is used ONLY for real follow-ups: handing the
     #    model "History of AI" while it answers "AI security" made it drift back.
     follow_up = request.kind != "file_set" and generator.needs_rewrite(
         request.topic, history, short_is_follow_up=request.kind == "question")
     search_query = (generator.standalone_question(request.topic, history,
-                                                  short_is_follow_up=request.kind == "question")
+                                                  short_is_follow_up=request.kind == "question",
+                                                  model=model)
                     if follow_up else request.topic)
     generation_history = history if follow_up else None
 
@@ -448,11 +470,11 @@ def ask(body: Question):
         result = generator.generate_cards(
             search_query if request.kind == "question" else question, hits,
             history=generation_history, mode=request.kind, count=count, avoid=existing,
-            topic=search_query if request.kind == "topic_set" else "")
+            topic=search_query if request.kind == "topic_set" else "", model=model)
     except generator.GenerationError as exc:
         print("Generation failed:", exc)
-        message = (f"The local model ({config.LLM_MODEL}) is not responding. "
-                   "Start Ollama (`ollama serve`) and try again.")
+        message = (f"The local model ({model}) is not responding. Start Ollama "
+                   f"(`ollama serve`), check `ollama list` shows {model}, and try again.")
         db.add_message(conversation_id, "assistant", message, "error")
         raise HTTPException(status_code=503, detail=message) from exc
     if not result["answerable"]:
@@ -473,4 +495,5 @@ def ask(body: Question):
     cards = db.add_cards(conversation_id, assistant["id"], result["cards"], label=label)
     return {"answerable": True, "kind": "success", "question": question,
             "search_query": search_query, "request": request.kind, "requested": count,
-            "label": label, "cards": cards, "message": text, "conversation_id": conversation_id}
+            "label": label, "cards": cards, "message": text, "conversation_id": conversation_id,
+            "model": model}

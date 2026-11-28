@@ -6,23 +6,7 @@ import pytest
 
 import config
 import database as db
-from conftest import make_pdf
-
-LECTURE = [
-    "A* Search\nA* search uses both path cost and heuristic values. f(p) = cost(p) + h(p) "
-    "estimates the total path cost of going from a start node to a goal via p.",
-    "Admissibility of A*\nIf there is a solution, A* always finds an optimal solution when the "
-    "branching factor is finite, arc costs are bounded above zero and h is admissible.",
-]
-
-
-@pytest.fixture
-def lecture(client, conversation):
-    response = client.post("/upload", data={"conversation_id": conversation},
-                           files={"file": ("Search.pdf", make_pdf(LECTURE), "application/pdf")})
-    assert response.status_code == 200, response.text
-    return response.json()
-
+from conftest import LECTURE, make_pdf
 
 def test_upload_indexes_and_attaches_the_file(client, conversation, lecture):
     assert lecture["status"] == "ready" and lecture["chunks"] == 2

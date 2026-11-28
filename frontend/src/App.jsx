@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import FilesPanel from './components/FilesPanel'
 import ChatPanel from './components/ChatPanel'
 import FlashcardDeck from './components/FlashcardDeck'
+import ModelPicker from './components/ModelPicker'
 import {
   addWebpage, askQuestion, clearConversationCards, createConversation, deleteConversation, deleteFile,
   getConversation, getConversations, getFiles, getGoogleFiles, getGoogleStatus, importGoogleFile,
@@ -275,6 +276,7 @@ export default function App() {
         <h1>Course<span>Mate</span></h1>
         <p>Your course material, one flashcard at a time</p>
         {USE_MOCK && <span className="mock-badge">Mock data</span>}
+        <ModelPicker onError={(message) => say('assistant', message, 'error')} />
       </header>
 
       <nav className="tabs" aria-label="Sections">

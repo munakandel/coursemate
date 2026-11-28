@@ -114,6 +114,26 @@ export async function clearConversationCards(conversationId) {
   return request(`/conversations/${conversationId}/flashcards`, { method: 'DELETE' })
 }
 
+const MOCK_MODELS = {
+  ollama_running: true, selected: 'llama3.2:3b', default: 'llama3.2:3b',
+  models: [
+    { name: 'qwen2.5:7b', label: 'Qwen 2.5 7B', tier: 'Best quality', speed: 'slow', ram_gb: 8,
+      recommended: true, installed: false, pull: 'ollama pull qwen2.5:7b', best_for: 'Most reliable cards.' },
+    { name: 'llama3.2:3b', label: 'Llama 3.2 3B', tier: 'Balanced', speed: 'medium', ram_gb: 4,
+      installed: true, size_gb: 2, best_for: 'Good everyday default on a laptop.' },
+  ],
+}
+
+export async function getModels() {
+  if (USE_MOCK) return structuredClone(MOCK_MODELS)
+  return request('/models')
+}
+
+export async function selectModel(name) {
+  if (USE_MOCK) return { selected: name }
+  return request('/models/selected', json('PUT', { name }))
+}
+
 export async function getGoogleStatus() {
   if (USE_MOCK) return { configured: false, connected: false }
   return request('/google/status')

@@ -5,7 +5,28 @@
 .topbar h1 { font-size: 26px; letter-spacing: -0.5px; }
 .topbar h1 span { color: var(--accent); }
 .topbar p { margin: 0; color: var(--muted); font-size: 14px; }
-.mock-badge { margin-left: auto; background: var(--warn-soft); color: var(--warn); font-size: 12px; padding: 3px 10px; border-radius: 999px; font-weight: 600; }
+.model-picker { margin-left: auto; position: relative; display: flex; gap: 8px; align-items: center; font-size: 13px; }
+.model-picker label { display: flex; gap: 6px; align-items: center; color: var(--muted); }
+.model-picker select { border: 1px solid var(--line); border-radius: 8px; padding: 5px 8px; background: #fff; font: inherit; color: var(--ink); max-width: 320px; }
+.model-picker option:disabled { color: #a3a3a3; }
+.model-guide { position: absolute; right: 0; top: calc(100% + 8px); z-index: 20; width: min(440px, 92vw); max-height: 70vh; overflow-y: auto; background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 12px; box-shadow: 0 16px 40px -16px rgba(0, 0, 0, 0.35); }
+.model-guide-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+.model-guide .drive-close { position: static; }
+.model-hint, .model-warning { font-size: 12px; color: var(--muted); margin: 0 0 8px; line-height: 1.45; }
+.model-warning { color: var(--warn); }
+.model-guide ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.model-row button { width: 100%; text-align: left; border: 1px solid var(--line); border-radius: 9px; padding: 8px 10px; background: #fff; cursor: pointer; display: flex; flex-direction: column; gap: 2px; font: inherit; }
+.model-row.installed button { color: #111; }
+.model-row.installed button:hover { border-color: var(--accent); }
+.model-row.selected button { border-color: var(--accent); background: var(--accent-soft); }
+.model-row.missing button { color: #a3a3a3; background: #fafafa; cursor: not-allowed; }
+.model-name { font-weight: 700; }
+.model-name em { font-weight: 400; color: var(--accent); font-style: normal; }
+.model-meta { font-size: 12px; }
+.model-row.installed .model-meta { color: var(--muted); }
+.model-best { font-size: 12px; line-height: 1.4; }
+.model-pull { font-size: 11px; background: #f1f1f1; color: #555; padding: 2px 6px; border-radius: 5px; align-self: flex-start; margin-top: 2px; }
+.mock-badge { background: var(--warn-soft); color: var(--warn); font-size: 12px; padding: 3px 10px; border-radius: 999px; font-weight: 600; }
 
 /* ---------- layout ---------- */
 .layout { flex: 1; min-height: 0; display: grid; grid-template-columns: 310px 1fr 340px; gap: 16px; }

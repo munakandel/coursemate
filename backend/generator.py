@@ -74,20 +74,25 @@ class GenerationError(RuntimeError):
     """The local LLM could not be reached or failed while generating."""
 
 
-def _chat(prompt, **options):
+def _chat(prompt, model=None, **options):
+    model = model or config.LLM_MODEL
+    extra = {}
+    if "deepseek-r1" in model or model.startswith("qwen3"):
+        extra["think"] = False                  # reasoning models: answer, don't deliberate
     try:
         return ollama.chat(
-            model=config.LLM_MODEL,
+            model=model,
             messages=[{"role": "user", "content": prompt}],
             format=options.pop("format", None),
             options={"temperature": config.LLM_TEMPERATURE,
                      # Ollama's default window can be smaller than a study-set prompt,
                      # and it truncates from the START: the rules would vanish silently.
                      "num_ctx": config.LLM_NUM_CTX, **options},
+            **extra,
         )["message"]["content"]
     except Exception as exc:                    # connection refused, model missing, ...
         raise GenerationError(
-            f"The local model ({config.LLM_MODEL}) is unavailable. Is Ollama running? "
+            f"The local model ({model}) is unavailable. Is Ollama running? "
             f"({type(exc).__name__}: {exc})") from exc
 
 
@@ -103,7 +108,7 @@ def needs_rewrite(question, previous_questions, short_is_follow_up=True):
         or (short_is_follow_up and len(question.split()) <= 3))
 
 
-def standalone_question(question, previous_questions, short_is_follow_up=True):
+def standalone_question(question, previous_questions, short_is_follow_up=True, model=None):
     """Turn "what about its complexity?" into "What is the complexity of A* search?".
 
     Retrieval only sees this one string, so a follow-up that says "it" would
@@ -115,7 +120,7 @@ def standalone_question(question, previous_questions, short_is_follow_up=True):
     prompt = REWRITE_PROMPT.format(
         history="\n".join(f"- {q}" for q in previous_questions[-3:]), question=question)
     try:
-        text = _chat(prompt, temperature=0, num_predict=60).strip()
+        text = _chat(prompt, model=model, temperature=0, num_predict=60).strip()
     except GenerationError:
         return question
     text = text.splitlines()[0].strip().strip('"').strip() if text else ""
@@ -279,7 +284,7 @@ def validate(data, hits, require_file_coverage=False, limit=None, avoid=()):
 
 
 def generate_cards(question, hits, history=None, mode="question", count=None, avoid=(),
-                   topic="", retries=1):
+                   topic="", retries=1, model=None):
     """Returns {"answerable": True, "cards": [...]} or {"answerable": False}.
 
     `avoid` holds questions the chat already has or the student removed; cards that
@@ -294,7 +299,7 @@ def generate_cards(question, hits, history=None, mode="question", count=None, av
 
     def attempt(n, evidence, exclude, coverage):
         prompt = build_prompt(question, evidence, history, mode, count=n, topic=topic)
-        return validate(parse_json(_chat(prompt, format=CARD_SCHEMA)), evidence,
+        return validate(parse_json(_chat(prompt, model=model, format=CARD_SCHEMA)), evidence,
                         require_file_coverage=coverage, limit=n or limit, avoid=exclude)
 
     result = None
