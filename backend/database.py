@@ -64,7 +64,8 @@ SCHEMA = """
         back TEXT NOT NULL,
         source TEXT NOT NULL,
         source_url TEXT,
-        status TEXT NOT NULL DEFAULT 'unread',
+        status TEXT NOT NULL DEFAULT 'unread',      -- unread | done | removed
+        label TEXT,                                 -- the set's name: topic or question
         created_at TEXT NOT NULL
     );
     CREATE TABLE app_settings (
@@ -86,11 +87,29 @@ def _drop_web_enabled(con):
         con.execute("ALTER TABLE conversations DROP COLUMN web_enabled")
 
 
+def _add_card_labels(con):
+    """v2: cards are grouped into sets named after the request that made them.
+
+    Existing cards get the text of the student message just before the reply that
+    created them.
+    """
+    if "label" not in _columns(con, "flashcards"):
+        con.execute("ALTER TABLE flashcards ADD COLUMN label TEXT")
+    con.execute("""
+        UPDATE flashcards SET label = (
+            SELECT u.content FROM messages a JOIN messages u
+              ON u.conversation_id = a.conversation_id AND u.role = 'user' AND u.rowid < a.rowid
+            WHERE a.id = flashcards.message_id
+            ORDER BY u.rowid DESC LIMIT 1)
+        WHERE label IS NULL""")
+
+
 # Append-only. Each step upgrades a database from version i to i + 1; the version is
 # stored in SQLite's PRAGMA user_version. To change the schema: edit SCHEMA (for new
 # databases) AND append a step here (for existing ones). Steps must be idempotent.
 MIGRATIONS = [
     _drop_web_enabled,
+    _add_card_labels,
 ]
 
 
@@ -165,7 +184,8 @@ def list_conversations():
         rows = con.execute("""
             SELECT c.*,
                    (SELECT COUNT(*) FROM messages m WHERE m.conversation_id = c.id) AS message_count,
-                   (SELECT COUNT(*) FROM flashcards f WHERE f.conversation_id = c.id) AS card_count
+                   (SELECT COUNT(*) FROM flashcards f WHERE f.conversation_id = c.id
+                      AND f.status != 'removed') AS card_count
             FROM conversations c
             ORDER BY c.updated_at DESC
         """).fetchall()
@@ -275,31 +295,34 @@ def recent_messages(conversation_id, limit=8):
 
 
 # ---------------------------------------------------------------- flashcards
-def add_cards(conversation_id, message_id, cards):
+def add_cards(conversation_id, message_id, cards, label=None):
     stamp = now()
     saved = []
     with connect() as con:
         for card in cards:
             cid = "c_" + uuid.uuid4().hex[:10]
-            item = {"id": cid, "front": card["front"], "back": card["back"],
+            item = {"id": cid, "message_id": message_id, "label": label,
+                    "front": card["front"], "back": card["back"],
                     "source": card["source"], "source_url": card.get("source_url"),
                     "status": "unread", "created_at": stamp}
             con.execute("""INSERT INTO flashcards
-                (id, conversation_id, message_id, front, back, source, source_url, status, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (id, conversation_id, message_id, front, back, source, source_url, status, label,
+                 created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (cid, conversation_id, message_id, item["front"], item["back"],
-                 item["source"], item["source_url"], item["status"], stamp))
+                 item["source"], item["source_url"], item["status"], label, stamp))
             saved.append(item)
     touch_conversation(conversation_id)
     return saved
 
 
-def list_cards(conversation_id=None):
-    sql = "SELECT * FROM flashcards"
-    args = ()
+def list_cards(conversation_id=None, include_removed=False):
+    """Cards in creation order. Removed cards are hidden unless include_removed."""
+    sql, args = "SELECT * FROM flashcards WHERE 1 = 1", []
     if conversation_id:
-        sql += " WHERE conversation_id = ?"
-        args = (conversation_id,)
+        sql += " AND conversation_id = ?"
+        args.append(conversation_id)
+    if not include_removed:
+        sql += " AND status != 'removed'"
     sql += " ORDER BY created_at, rowid"
     with connect() as con:
         rows = con.execute(sql, args).fetchall()
@@ -314,18 +337,19 @@ def update_card_status(card_id, status):
 
 
 def clear_cards(conversation_id):
+    """Delete every card in the chat, removed ones included: a fresh start."""
     with connect() as con:
-        count = con.execute("SELECT COUNT(*) FROM flashcards WHERE conversation_id = ?",
-                            (conversation_id,)).fetchone()[0]
+        count = con.execute("SELECT COUNT(*) FROM flashcards WHERE conversation_id = ? "
+                            "AND status != 'removed'", (conversation_id,)).fetchone()[0]
         con.execute("DELETE FROM flashcards WHERE conversation_id = ?", (conversation_id,))
     return count
 
 
-# ---------------------------------------------------------------- settings
-def get_setting(key):
+def delete_conversation(conversation_id):
+    """Delete a chat with its messages, cards and attachments (files stay in the library)."""
     with connect() as con:
-        row = con.execute("SELECT value FROM app_settings WHERE key = ?", (key,)).fetchone()
-    return row["value"] if row else None
+        deleted = con.execute("DELETE FROM conversations WHERE id = ?", (conversation_id,)).rowcount
+    return bool(deleted)
 
 
 def set_setting(key, value):

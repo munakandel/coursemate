@@ -299,12 +299,30 @@ def flashcards(conversation_id: Optional[str] = None):
 
 @app.patch("/flashcards/{card_id}")
 def patch_card(card_id: str, body: CardUpdate):
+    """Mark reviewed ("done"), back to "unread", or restore a removed card ("unread")."""
     if body.status not in {"unread", "done"}:
         raise HTTPException(status_code=400, detail="status must be 'unread' or 'done'")
     card = db.update_card_status(card_id, body.status)
     if not card:
         raise HTTPException(status_code=404, detail="Flashcard not found")
     return card
+
+
+@app.delete("/flashcards/{card_id}")
+def remove_card(card_id: str):
+    """Hide a card the student doesn't want. It is kept as 'removed' so later requests in
+    this chat treat it as a repeat and don't generate it again."""
+    card = db.update_card_status(card_id, "removed")
+    if not card:
+        raise HTTPException(status_code=404, detail="Flashcard not found")
+    return card
+
+
+@app.delete("/conversations/{conversation_id}")
+def delete_conversation(conversation_id: str):
+    require_conversation(conversation_id)
+    db.delete_conversation(conversation_id)
+    return {"deleted": conversation_id}
 
 
 @app.delete("/conversations/{conversation_id}/flashcards")
@@ -421,7 +439,9 @@ def ask(body: Question):
                      search_query=search_query)
 
     # 4. Generate, avoiding cards this chat already has.
-    existing = [{"front": c["front"], "back": c["back"]} for c in db.list_cards(conversation_id)]
+    # Cards the chat has, and cards the student removed: neither should come back.
+    existing = [{"front": c["front"], "back": c["back"]}
+                for c in db.list_cards(conversation_id, include_removed=True)]
     # The set's name in the deck: the topic, the question, or "All attached files".
     label = {"topic_set": search_query, "file_set": "All attached files"}.get(request.kind, question)
     try:
@@ -450,7 +470,7 @@ def ask(body: Question):
         text += f" (I make at most {config.MAX_REQUESTED_CARDS} at a time)"
     text += ". Sources: " + "; ".join(sources)
     assistant = db.add_message(conversation_id, "assistant", text, "success")
-    cards = db.add_cards(conversation_id, assistant["id"], result["cards"])
+    cards = db.add_cards(conversation_id, assistant["id"], result["cards"], label=label)
     return {"answerable": True, "kind": "success", "question": question,
             "search_query": search_query, "request": request.kind, "requested": count,
             "label": label, "cards": cards, "message": text, "conversation_id": conversation_id}

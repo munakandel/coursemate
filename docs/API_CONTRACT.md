@@ -8,6 +8,7 @@ Base URL during development: `http://localhost:8000`.
 - `POST /conversations` with `{"title":"New conversation"}` creates one.
 - `GET /conversations/{id}` returns conversation metadata, `attached_file_ids`, `messages`, and `cards`.
 - `PATCH /conversations/{id}` updates `title`.
+- `DELETE /conversations/{id}` deletes the chat with its messages and cards; files stay in the library.
 - `PUT /conversations/{id}/files` with `{"file_ids":["f_123"]}` replaces the attached-file set.
 
 Messages and cards are stored in `backend/data/coursemate.db`.
@@ -41,6 +42,10 @@ Successful response:
   "message": "Created 2 flashcards from Lecture.pdf, page 4",
   "conversation_id": "conv_123",
   "search_query": "What makes an A* heuristic admissible?",
+  "request": "question",
+  "requested": null,
+  "label": "What makes an A* heuristic admissible?",
+  "kind": "success",
   "cards": [
     {
       "id": "c_123",
@@ -48,7 +53,9 @@ Successful response:
       "back": "It never overestimates the true remaining cost.",
       "source": "Lecture.pdf, page 4",
       "source_url": null,
-      "status": "unread"
+      "status": "unread",
+      "message_id": "msg_abc",
+      "label": "What makes an A* heuristic admissible?"
     }
   ]
 }
@@ -58,15 +65,20 @@ Cards from a webpage source (or a PDF fetched from a link) carry the URL in `sou
 
 If the local LLM (Ollama) is unreachable the response is `503 {"detail": "..."}`; the question and the error are still saved to the conversation.
 
-`search_query` is the question actually searched: follow-ups such as "Is it optimal?" are rewritten into a standalone question first.
+`request` is how the message was understood: `question`, `topic_set` ("make 5 flashcards about X": only X is searched, `requested` is 5), `file_set` ("generate flashcards for these files") or `help` (answered without searching; `kind: "help"`). Refusals have `kind: "refusal"` and name the files searched.
+
+Cards from one request share `message_id` (the reply that created them) and `label` (the set name).
+
+`search_query` is the question or topic actually searched: follow-ups such as "Is it optimal?" are rewritten into a standalone question first.
 
 Each card's `source` is always one of the retrieved evidence labels. The model cites evidence by block number and cards citing anything else are dropped.
 
 ## Flashcards
 
 - `GET /flashcards?conversation_id={id}` lists saved cards.
-- `PATCH /flashcards/{id}` accepts `{"status":"done"}` or `{"status":"unread"}`.
-- `DELETE /conversations/{id}/flashcards` clears that conversation's card history.
+- `PATCH /flashcards/{id}` accepts `{"status":"done"}` or `{"status":"unread"}` (`unread` also restores a removed card).
+- `DELETE /flashcards/{id}` removes one card: it is hidden but kept as `removed`, so later requests in the chat don't generate it again.
+- `DELETE /conversations/{id}/flashcards` deletes all of the chat's cards, removed ones included (a fresh start).
 
 ## Google Drive
 

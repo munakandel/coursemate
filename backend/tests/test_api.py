@@ -213,3 +213,43 @@ def test_migration_drops_the_old_web_toggle_and_keeps_data(tmp_path, monkeypatch
     assert "web_enabled" not in columns
     assert version == len(db.MIGRATIONS)
     assert db.get_conversation("conv_1")["title"] == "Old chat"
+
+
+def test_cards_are_grouped_into_labelled_sets(client, conversation, lecture, monkeypatch):
+    import generator
+    monkeypatch.setattr(generator, "_chat", lambda *a, **k: cards_json("What does A* use?"))
+    data = client.post("/ask", json={"question": "make 1 flashcard about A* search",
+                                     "conversation_id": conversation}).json()
+    card = data["cards"][0]
+    assert card["label"] == "A* search" and card["message_id"]
+    stored = client.get(f"/conversations/{conversation}").json()["cards"]
+    assert stored[0]["label"] == "A* search" and stored[0]["message_id"] == card["message_id"]
+
+
+def test_removed_cards_are_hidden_restorable_and_never_regenerated(client, conversation, lecture,
+                                                                   monkeypatch):
+    import generator
+    monkeypatch.setattr(generator, "_chat", lambda *a, **k: cards_json("What does A* use?"))
+    card = client.post("/ask", json={"question": "make 1 flashcard about A* search",
+                                     "conversation_id": conversation}).json()["cards"][0]
+    assert client.delete(f"/flashcards/{card['id']}").json()["status"] == "removed"
+    assert client.get(f"/conversations/{conversation}").json()["cards"] == []
+
+    # Asking again: the model offers the same card, but it was removed, so it is a repeat.
+    again = client.post("/ask", json={"question": "make 1 flashcard about A* search",
+                                      "conversation_id": conversation}).json()
+    assert again["answerable"] is False
+
+    assert client.patch(f"/flashcards/{card['id']}", json={"status": "unread"}).json()["status"] == "unread"
+    assert len(client.get(f"/conversations/{conversation}").json()["cards"]) == 1
+    assert client.delete("/flashcards/c_missing").status_code == 404
+
+
+def test_delete_conversation_keeps_the_files(client, lecture):
+    cid = client.post("/conversations", json={"title": "temp"}).json()["id"]
+    client.put(f"/conversations/{cid}/files", json={"file_ids": [lecture["file_id"]]})
+    assert client.delete(f"/conversations/{cid}").json() == {"deleted": cid}
+    assert client.get(f"/conversations/{cid}").status_code == 404
+    assert cid not in [c["id"] for c in client.get("/conversations").json()["conversations"]]
+    assert lecture["file_id"] in [f["file_id"] for f in client.get("/files").json()["files"]]
+    assert client.delete(f"/conversations/{cid}").status_code == 404
