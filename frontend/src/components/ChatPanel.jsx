@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 
-export default function ChatPanel({ messages, loading, onAsk }) {
+export default function ChatPanel({ messages, loading, onAsk, webEnabled }) {
   const [text, setText] = useState('')
   const endRef = useRef(null)
 
@@ -18,7 +18,10 @@ export default function ChatPanel({ messages, loading, onAsk }) {
 
   return (
     <section className="panel chat-panel">
-      <h2>Ask a question</h2>
+      <div className="chat-heading">
+        <h2>Chat history</h2>
+        {webEnabled && <span className="web-badge">Web enabled</span>}
+      </div>
 
       <div className="messages">
         {messages.length === 0 && (
