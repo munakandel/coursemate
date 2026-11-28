@@ -14,7 +14,7 @@ Messages and cards are stored in `backend/data/coursemate.db`.
 
 ## Files
 
-`POST /upload` accepts multipart fields `file` and `conversation_id`. PDF and PPTX are supported. The returned object contains `file_id`, `filename`, `status`, and `chunks`.
+`POST /upload` accepts multipart fields `file` and `conversation_id`. PDF and PPTX are supported. The returned object contains `file_id`, `filename`, `status`, and `chunks`. If no text can be extracted the response is `400 {"detail": "..."}` and nothing is stored.
 
 - `GET /files` lists the local library.
 - `DELETE /files/{file_id}` removes the file and its indexed chunks.
@@ -54,6 +54,10 @@ Successful response:
 ```
 
 When `allow_web` is true, CourseMate also queries the configured SearXNG instance. Web cards contain a URL in `source_url`. Without relevant course or web evidence, `answerable` is false.
+
+If the local LLM (Ollama) is unreachable the response is `503 {"detail": "..."}`; the question and the error are still saved to the conversation.
+
+Each card's `source` is always one of the retrieved evidence labels. The model cites evidence by block number and cards citing anything else are dropped.
 
 ## Flashcards
 

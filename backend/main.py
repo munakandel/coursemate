@@ -1,4 +1,5 @@
 """CourseMate FastAPI application."""
+import re
 import shutil
 import uuid
 from pathlib import Path
@@ -6,7 +7,7 @@ from typing import Optional
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 
 import config
@@ -93,6 +94,46 @@ def set_files(conversation_id: str, body: ConversationFiles):
     return {"attached_file_ids": db.conversation_file_ids(conversation_id)}
 
 
+def safe_filename(name):
+    """Keep only the base name and replace characters Windows/macOS cannot store."""
+    name = str(name or "").replace("\\", "/").rsplit("/", 1)[-1]
+    name = re.sub(r'[<>:"/\|?*\x00-\x1f]', "_", name).strip(" .")
+    return name or "untitled"
+
+
+def ingest_file(conversation_id, name, write, origin="upload", external_id=None):
+    """Save -> extract -> index one file. On failure nothing is left behind.
+
+    `write(path)` writes the file's bytes to `path`. Returns the stored file record,
+    or raises HTTPException(400) after removing the partial record, file and chunks.
+    """
+    file_id = "f_" + uuid.uuid4().hex[:8]
+    saved = config.UPLOAD_DIR / f"{file_id}_{name}"
+    entry = {"file_id": file_id, "filename": name, "status": "indexing", "chunks": 0,
+             "origin": origin, "external_id": external_id}
+    try:
+        write(saved)
+        db.add_file(entry)
+        chunks = ingest.make_chunks(saved)
+        for chunk in chunks:
+            chunk["filename"] = name
+            chunk["source"] = f"{name}, {chunk['location']}"
+        entry["chunks"] = retriever.add_chunks(file_id, chunks)
+    except Exception as exc:
+        print(f"Ingest failed for {name}:", repr(exc))
+        entry["chunks"] = 0
+    if not entry["chunks"]:
+        retriever.delete_file_chunks(file_id)
+        saved.unlink(missing_ok=True)
+        db.delete_file(file_id)
+        raise HTTPException(status_code=400,
+                            detail=f"Could not read any text from {name} (is it a scanned PDF?).")
+    entry["status"] = "ready"
+    db.update_file(entry)
+    db.attach_file(conversation_id, file_id)
+    return db.get_file(file_id)
+
+
 @app.post("/upload")
 def upload(file: UploadFile = File(...), conversation_id: Optional[str] = Form(None)):
     if conversation_id:
@@ -100,36 +141,15 @@ def upload(file: UploadFile = File(...), conversation_id: Optional[str] = Form(N
     else:
         conversation_id = db.ensure_conversation()["id"]
 
-    name = Path(file.filename or "").name
+    name = safe_filename(file.filename)
     if Path(name).suffix.lower() not in config.ALLOWED_EXTENSIONS:
-        return JSONResponse(status_code=400, content={"error": "Only PDF and PPTX files are supported."})
+        raise HTTPException(status_code=400, detail="Only PDF and PPTX files are supported.")
 
-    file_id = "f_" + uuid.uuid4().hex[:8]
-    saved = config.UPLOAD_DIR / f"{file_id}_{name}"
-    with saved.open("wb") as out:
-        shutil.copyfileobj(file.file, out)
+    def write(path):
+        with path.open("wb") as out:
+            shutil.copyfileobj(file.file, out)
 
-    entry = {"file_id": file_id, "filename": name, "status": "indexing", "chunks": 0,
-             "origin": "upload"}
-    db.add_file(entry)
-    db.attach_file(conversation_id, file_id)
-
-    try:
-        chunks = ingest.make_chunks(saved)
-        for chunk in chunks:
-            chunk["filename"] = name
-            chunk["source"] = f"{name}, {chunk['location']}"
-        entry["chunks"] = retriever.add_chunks(file_id, chunks)
-        entry["status"] = "ready" if entry["chunks"] else "error"
-    except Exception as exc:
-        print("Upload failed:", repr(exc))
-        entry["status"] = "error"
-    db.update_file(entry)
-
-    if entry["status"] == "error":
-        return JSONResponse(status_code=400, content={
-            "error": "Could not read any text from this file (is it a scanned PDF?).", **entry})
-    return db.get_file(file_id)
+    return ingest_file(conversation_id, name, write)
 
 
 @app.get("/files")
@@ -195,27 +215,8 @@ def google_import(body: DriveImport):
     except google_drive.DriveError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    file_id = "f_" + uuid.uuid4().hex[:8]
-    saved = config.UPLOAD_DIR / f"{file_id}_{name}"
-    saved.write_bytes(content)
-    entry = {"file_id": file_id, "filename": name, "status": "indexing", "chunks": 0,
-             "origin": "google_drive", "external_id": body.file_id}
-    db.add_file(entry)
-    db.attach_file(body.conversation_id, file_id)
-    try:
-        chunks = ingest.make_chunks(saved)
-        for chunk in chunks:
-            chunk["filename"] = name
-            chunk["source"] = f"{name}, {chunk['location']}"
-        entry["chunks"] = retriever.add_chunks(file_id, chunks)
-        entry["status"] = "ready" if entry["chunks"] else "error"
-    except Exception as exc:
-        print("Google Drive import failed:", repr(exc))
-        entry["status"] = "error"
-    db.update_file(entry)
-    if entry["status"] == "error":
-        raise HTTPException(status_code=400, detail="Could not read text from the selected Drive file")
-    return db.get_file(file_id)
+    return ingest_file(body.conversation_id, safe_filename(name), lambda path: path.write_bytes(content),
+                       origin="google_drive", external_id=body.file_id)
 
 
 @app.delete("/google/connection")
@@ -296,9 +297,16 @@ def ask(body: Question):
         return {"answerable": False, "question": question, "message": message,
                 "conversation_id": conversation_id, "web_error": web_error}
 
-    result = generator.generate_cards(
-        question, hits, history=history,
-        mode="study_set" if study_set_request else "question")
+    try:
+        result = generator.generate_cards(
+            question, hits, history=history,
+            mode="study_set" if study_set_request else "question")
+    except generator.GenerationError as exc:
+        print("Generation failed:", exc)
+        message = (f"The local model ({config.LLM_MODEL}) is not responding. "
+                   "Start Ollama (`ollama serve`) and try again.")
+        db.add_message(conversation_id, "assistant", message, "error")
+        raise HTTPException(status_code=503, detail=message) from exc
     if not result["answerable"]:
         db.add_message(conversation_id, "assistant", refusal_message, "refusal")
         return {"answerable": False, "question": question, "message": refusal_message,
