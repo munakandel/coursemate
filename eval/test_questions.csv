@@ -1,21 +1,56 @@
 question,in_content,expected_source
-What is A* search?,yes,"Lecture3_Search.pptx, slide 8"
-What makes a heuristic admissible?,yes,"Lecture3_Search.pptx, slide 9"
-How does breadth-first search work?,yes,"Lecture3_Search.pptx, slide 3"
-What data structure does DFS use?,yes,"Lecture3_Search.pptx, slide 4"
-What is greedy best-first search?,yes,"Lecture3_Search.pptx, slide 7"
-What are the parts of a search problem?,yes,"Lecture3_Search.pptx, slide 2"
-What is information gain in decision trees?,yes,"Chapter18_MachineLearning.pdf, page 2"
-What is overfitting and how can it be reduced?,yes,"Chapter18_MachineLearning.pdf, page 3"
-How does k-fold cross-validation work?,yes,"Chapter18_MachineLearning.pdf, page 3"
-What is the F1 score?,yes,"Chapter18_MachineLearning.pdf, page 4"
-What is the difference between supervised and unsupervised learning?,yes,"Chapter18_MachineLearning.pdf, page 1"
-What is blockchain?,no,
-How does a convolutional neural network work?,no,
+What is artificial intelligence?,yes,01_Intro_AI_and_Agents.pdf
+What are the inputs to an agent?,yes,01_Intro_AI_and_Agents.pdf
+What are the abilities and goals of an autonomous car agent?,yes,01_Intro_AI_and_Agents.pdf
+What is an agent made up of?,yes,02_Agent_Architectures.pdf
+What is a belief state?,yes,02_Agent_Architectures.pdf
+What is a percept trace?,yes,02_Agent_Architectures.pdf
+How does depth-first search select nodes from the frontier?,yes,03_Uninformed_Search.pdf
+How does breadth-first search work?,yes,03_Uninformed_Search.pdf
+What is lowest-cost-first search?,yes,03_Uninformed_Search.pdf
+Does breadth-first search find the path with the fewest arcs?,yes,03_Uninformed_Search.pdf
+What is A* search?,yes,04_Heuristic_Search_Astar.pdf
+Why is A* search admissible?,yes,04_Heuristic_Search_Astar.pdf
+What is best-first search?,yes,04_Heuristic_Search_Astar.pdf
+How do good heuristics help search?,yes,04_Heuristic_Search_Astar.pdf
+What is a constraint satisfaction problem?,yes,05_Constraint_Satisfaction.pdf
+What is the difference between hard and soft constraints?,yes,05_Constraint_Satisfaction.pdf
+How can map colouring be posed as a CSP?,yes,05_Constraint_Satisfaction.pdf
+What is the normal form of a game?,yes,06_Games_Multiagent.pdf
+What is the extensive form of a game?,yes,06_Games_Multiagent.pdf
+Why is multi-agent decision making harder than single-agent?,yes,06_Games_Multiagent.pdf
+Why do agents need probability?,yes,07_Probability.pdf
+What is conditional probability?,yes,07_Probability.pdf
+What is Bayes' theorem?,yes,07_Probability.pdf
+What is the chain rule of probability?,yes,07_Probability.pdf
+What is expected value?,yes,07_Probability.pdf
+What is a Markov decision process?,yes,08_Markov_Decision_Processes.pdf
+What is a discounted reward?,yes,08_Markov_Decision_Processes.pdf
+What is value iteration?,yes,08_Markov_Decision_Processes.pdf
+What is a policy in an MDP?,yes,08_Markov_Decision_Processes.pdf
+What is policy iteration?,yes,08_Markov_Decision_Processes.pdf
+What is reinforcement learning?,yes,09_Reinforcement_Learning.pdf
+What is Q-learning?,yes,09_Reinforcement_Learning.pdf
+Why is reinforcement learning hard?,yes,09_Reinforcement_Learning.pdf
+What are temporal differences?,yes,09_Reinforcement_Learning.pdf
+What is a naive Bayes classifier?,yes,10_Bayesian_Learning.pdf
+What is an example of overfitting?,yes,10_Bayesian_Learning.pdf
+What is the beta distribution used for?,yes,10_Bayesian_Learning.pdf
+What is a feed-forward neural network?,yes,11_Neural_Networks.pdf
+What is the ReLU activation function?,yes,11_Neural_Networks.pdf
+What is the depth of a neural network?,yes,11_Neural_Networks.pdf
 Who won the 2022 World Cup?,no,
 What is the capital of Nepal?,no,
-Explain the TCP three-way handshake.,no,
-What is a Bayesian network?,no,
-How does backpropagation compute gradients?,no,
-What is minimax with alpha-beta pruning?,no,
 How do I make pasta?,no,
+What is blockchain?,no,
+Explain the TCP three-way handshake.,no,
+How does photosynthesis work?,no,
+What is a SQL join?,no,
+What is minimax with alpha-beta pruning?,no,
+What is a Nash equilibrium?,no,
+How does k-means clustering work?,no,
+What is information gain in decision trees?,no,
+How does a support vector machine work?,no,
+What is the attention mechanism in transformers?,no,
+What is a genetic algorithm?,no,
+What is dropout in neural networks?,no,

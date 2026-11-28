@@ -13,7 +13,6 @@ const fileKind = (file) => {
 }
 
 export default function FilesPanel({
-  conversations, activeId, onSelectConversation, onNewConversation, onDeleteConversation,
   files, filesLoading, attachedIds, opening, onToggleFile, onUpload, onDelete, onAddWebpage,
   googleStatus, onDrivePick, drawerOpen, onCloseDrawer,
 }) {
@@ -37,31 +36,7 @@ export default function FilesPanel({
   return (
     <section className={`panel files-panel ${drawerOpen ? 'open' : ''}`} aria-label="Library">
       <button ref={closeRef} className="drawer-close" onClick={onCloseDrawer} aria-label="Close library">×</button>
-      <div className="section-heading">
-        <h2>Conversations</h2>
-        <button className="small-btn" onClick={onNewConversation}>+ New</button>
-      </div>
-      <div className="conversation-list">
-        {conversations.map((conversation) => (
-          <div className="conversation-row" key={conversation.id}>
-            <button
-              className={`conversation-item ${activeId === conversation.id ? 'active' : ''}`}
-              onClick={() => onSelectConversation(conversation.id)}
-            >
-              <span>{conversation.title}</span>
-              <small>{conversation.message_count || 0} messages · {conversation.card_count || 0} cards</small>
-            </button>
-            <button
-              className="conversation-delete"
-              onClick={() => onDeleteConversation(conversation.id)}
-              title="Delete this chat"
-              aria-label={`Delete chat ${conversation.title}`}
-            >
-              ×
-            </button>
-          </div>
-        ))}
-      </div>
+
 
       <div className="section-heading files-heading">
         <h2>Context files</h2>

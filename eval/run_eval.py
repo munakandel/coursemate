@@ -55,7 +55,9 @@ for i, r in enumerate(rows, 1):
         "in_content": r["in_content"].strip().lower() == "yes",
         "answered": resp["answerable"],
         "num_cards": len(sources),
-        "source_hit": (exp in sources) if (exp and resp["answerable"]) else "",
+        # expected_source is a file name; any page of that file counts as a hit
+        # (slides are built up over several PDF pages, so exact pages are unreliable)
+        "source_hit": any(s.startswith(exp) for s in sources) if (exp and resp["answerable"]) else "",
         "seconds": secs,
         "cards": " || ".join(f"{c['front']}: {c['back']} [{c['source']}]" for c in resp.get("cards", [])),
     })
@@ -75,7 +77,6 @@ precision = tp / (tp + fp) if tp + fp else 0
 recall = tp / (tp + fn) if tp + fn else 0
 f1 = 2 * precision * recall / (precision + recall) if precision + recall else 0
 hits = [r["source_hit"] for r in results if r["source_hit"] != ""]
-
 print("\n=== Results ===")
 print(f"Accuracy (answer vs refuse): {(tp + tn) / len(results):.0%}")
 print(f"Answered in-content: {tp}/{tp + fn}   Wrongly answered out-of-content: {fp}/{fp + tn}")

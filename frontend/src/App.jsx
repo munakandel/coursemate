@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import ChatPanel from './components/ChatPanel'
+import ChatsDrawer from './components/ChatsDrawer'
 import FilesPanel from './components/FilesPanel'
 import FlashcardDeck from './components/FlashcardDeck'
 import ModelPicker from './components/ModelPicker'
@@ -18,13 +19,18 @@ export default function App() {
   const deck = useDeck(chats)
   const [tab, setTab] = useState('deck')
   const [libraryOpen, setLibraryOpen] = useState(false)   // the drawer at mid widths
+  const [chatsOpen, setChatsOpen] = useState(false)       // the conversations drawer
 
   useEffect(() => {
-    if (!libraryOpen) return
-    const onKey = (event) => { if (event.key === 'Escape') setLibraryOpen(false) }
+    if (!libraryOpen && !chatsOpen) return
+    const onKey = (event) => {
+      if (event.key === 'Escape') { setLibraryOpen(false); setChatsOpen(false) }
+    }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [libraryOpen])
+  }, [libraryOpen, chatsOpen])
+
+  const activeTitle = chats.conversations.find((c) => c.id === chats.activeId)?.title
 
   // Any failure in a handler is shown in the chat instead of failing silently.
   const guard = (fn) => (...args) => fn(...args).catch(chats.sayError)
@@ -42,6 +48,11 @@ export default function App() {
   return (
     <div className="app">
       <header className="topbar">
+        <button className="chats-toggle" onClick={() => setChatsOpen(true)} aria-expanded={chatsOpen}
+          title="Show conversations">
+          <span aria-hidden="true">☰</span> Chats
+          {activeTitle && <span className="chats-toggle-title">· {activeTitle}</span>}
+        </button>
         <h1>Course<span>Mate</span></h1>
         <p>Your course material, one flashcard at a time</p>
         <button className="library-toggle" onClick={() => setLibraryOpen(true)} aria-expanded={libraryOpen}>
@@ -59,10 +70,6 @@ export default function App() {
       {libraryOpen && <div className="drawer-backdrop" onClick={() => setLibraryOpen(false)} />}
       <main className={`layout show-${tab}`}>
         <FilesPanel
-          conversations={chats.conversations}
-          activeId={chats.activeId}
-          onSelectConversation={guard(async (id) => { setLibraryOpen(false); await chats.open(id) })}
-          onNewConversation={guard(async () => { setLibraryOpen(false); await chats.create(); setTab('chat') })}
           drawerOpen={libraryOpen}
           onCloseDrawer={() => setLibraryOpen(false)}
           onDeleteConversation={guard(chats.remove)}
@@ -98,6 +105,16 @@ export default function App() {
           onShowSet={showSet}
         />
       </main>
+
+      <ChatsDrawer
+        open={chatsOpen}
+        onClose={() => setChatsOpen(false)}
+        conversations={chats.conversations}
+        activeId={chats.activeId}
+        onSelect={guard(async (id) => { setChatsOpen(false); await chats.open(id) })}
+        onNew={guard(async () => { setChatsOpen(false); await chats.create(); setTab('chat') })}
+        onDelete={guard(chats.remove)}
+      />
 
       <div className="toasts" aria-live="polite">
         {toasts.toasts.map((toast) => (
