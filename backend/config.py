@@ -1,17 +1,21 @@
 """
 All settings in one place. Change values here, not inside the other files.
 """
+import os
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent
-UPLOAD_DIR = BASE_DIR / "data" / "uploads"      # uploaded PDF/PPTX files
-CHROMA_DIR = BASE_DIR / "data" / "chroma"       # vector database files
-FILES_DB = BASE_DIR / "data" / "files.json"     # list of uploaded files
+DATA_DIR = BASE_DIR / "data"
+UPLOAD_DIR = DATA_DIR / "uploads"                # uploaded PDF/PPTX files
+CHROMA_DIR = DATA_DIR / "chroma"                 # vector database files
+FILES_DB = DATA_DIR / "files.json"               # legacy file registry (migrated once)
+DATABASE_PATH = DATA_DIR / "coursemate.db"
 
 ALLOWED_EXTENSIONS = {".pdf", ".pptx"}
 
 # --- Embeddings (free, runs locally) ---
 EMBED_MODEL = "all-MiniLM-L6-v2"
+EMBED_LOCAL_FILES_ONLY = os.getenv("EMBED_LOCAL_FILES_ONLY", "true").lower() == "true"
 COLLECTION_NAME = "coursemate_chunks"
 
 # --- Chunking ---
@@ -23,12 +27,23 @@ MIN_CHUNK_WORDS = 8          # skip near-empty slides/pages ("Thank you!")
 TOP_K = 5                    # how many chunks to retrieve per question
 RELEVANCE_THRESHOLD = 0.35   # best cosine similarity must reach this, else refuse.
                              # Tune this in Stage 3 with in/out-of-content questions.
+BROAD_CHUNKS_PER_FILE = 4    # balanced coverage for "generate flashcards" requests
+BROAD_MAX_CHUNKS = 12
 
 # --- LLM (free, local via Ollama) ---
 LLM_MODEL = "llama3.2:3b"
 LLM_TEMPERATURE = 0.2        # low = more factual, less creative
 MIN_CARDS, MAX_CARDS = 2, 5
 MAX_CARD_WORDS = 60
+
+# --- Optional local web search (self-hosted SearXNG) ---
+SEARXNG_URL = os.getenv("SEARXNG_URL", "http://127.0.0.1:8080")
+WEB_SEARCH_RESULTS = 5
+WEB_SEARCH_TIMEOUT = 12
+
+# --- Optional Google Drive import ---
+GOOGLE_CLIENT_SECRETS = Path(os.getenv("GOOGLE_CLIENT_SECRETS", BASE_DIR / "client_secret.json"))
+GOOGLE_REDIRECT_URI = os.getenv("GOOGLE_REDIRECT_URI", "http://127.0.0.1:8000/google/callback")
 
 REFUSAL_MESSAGE = ("I can't give an answer. You need to upload content "
                    "related to this question.")
