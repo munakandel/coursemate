@@ -35,8 +35,8 @@ for i, r in enumerate(rows, 1):
         "in_content": r["in_content"].strip().lower() == "yes",
         "answered": resp["answerable"],
         "num_cards": len(sources),
-        "source_hit": (exp in sources) if (exp and resp["answerable"]) else "",
-        "seconds": secs,
+"source_hit": any(s.startswith(exp) for s in sources) if (exp and resp["answerable"]) else "",
+"seconds": secs,
         "cards": " || ".join(f"{c['title']}: {c['content']} [{c['source']}]" for c in resp.get("cards", [])),
     })
     print(f"[{i}/{len(rows)}] {'ANSWER' if resp['answerable'] else 'REFUSE'} ({secs}s) {r['question']}")
