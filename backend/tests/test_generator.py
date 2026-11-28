@@ -134,3 +134,12 @@ def test_prompt_never_lists_existing_cards():
     prompt = generator.build_prompt("q", HITS, mode="topic_set", count=3, topic="A*")
     assert "Create exactly 3 flashcards." in prompt and "Topic: A*" in prompt
     assert "already" not in prompt.lower()
+
+
+def test_an_answer_that_repeats_the_question_is_dropped():
+    # Seen from llama3.1:8b: the "answer" was the question again.
+    q = "What happens to a path p from a start node if cost(p) + h(p) < c?"
+    data = {"answerable": True, "cards": [card(1, front=q, back=q),
+                                          card(2, front="Is A* optimal?",
+                                               back="Yes, when the heuristic is admissible.")]}
+    assert [c["front"] for c in generator.validate(data, HITS)["cards"]] == ["Is A* optimal?"]

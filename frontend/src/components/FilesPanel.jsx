@@ -14,12 +14,10 @@ const fileKind = (file) => {
 export default function FilesPanel({
   conversations, activeId, onSelectConversation, onNewConversation, onDeleteConversation,
   files, attachedIds, onToggleFile, onUpload, onDelete, onAddWebpage,
-  googleStatus, driveFiles, driveLoading, onGoogleConnect, onBrowseDrive, onDriveImport,
+  googleStatus, onDrivePick,
 }) {
   const inputRef = useRef(null)
   const [dragging, setDragging] = useState(false)
-  const [showDrive, setShowDrive] = useState(false)
-  const [driveQuery, setDriveQuery] = useState('')
   const [pageUrl, setPageUrl] = useState('')
   const handleFiles = (list) => Array.from(list).forEach(onUpload)
   const submitWebpage = async (event) => {
@@ -87,37 +85,15 @@ export default function FilesPanel({
       </div>
 
       <div className="drive-actions">
-        {googleStatus.connected ? (
-          <button className="drive-btn" onClick={() => {
-            setShowDrive(true); onBrowseDrive(driveQuery)
-          }}>Add from Google Drive</button>
+        <button className="drive-btn" disabled={!googleStatus.configured} onClick={onDrivePick}>
+          Add from Google Drive
+        </button>
+        {googleStatus.configured ? (
+          <small>You pick one file in Google’s window; CourseMate only gets that file.</small>
         ) : (
-          <button className="drive-btn" disabled={!googleStatus.configured} onClick={onGoogleConnect}>
-            Connect Google Drive
-          </button>
+          <small>To enable: add {(googleStatus.missing || []).join(' and ') || 'the Google setup'}.</small>
         )}
-        {!googleStatus.configured && <small>Add backend/client_secret.json to enable Drive.</small>}
       </div>
-
-      {showDrive && googleStatus.connected && (
-        <div className="drive-browser">
-          <form onSubmit={(event) => { event.preventDefault(); onBrowseDrive(driveQuery) }}>
-            <input value={driveQuery} onChange={(event) => setDriveQuery(event.target.value)} placeholder="Search Drive" />
-            <button disabled={driveLoading}>Search</button>
-          </form>
-          <button className="drive-close" onClick={() => setShowDrive(false)} aria-label="Close Drive browser">×</button>
-          <div className="drive-results">
-            {driveLoading && <small>Loading…</small>}
-            {!driveLoading && driveFiles.length === 0 && <small>No supported files found.</small>}
-            {driveFiles.map((driveFile) => (
-              <div className="drive-result" key={driveFile.id}>
-                <span title={driveFile.name}>{driveFile.name}</span>
-                <button disabled={driveLoading} onClick={() => onDriveImport(driveFile)}>Import</button>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
 
       <form className="webpage-form" onSubmit={submitWebpage}>
         <label htmlFor="webpage-url">Add a webpage</label>

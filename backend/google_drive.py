@@ -1,17 +1,31 @@
-"""Optional Google Drive OAuth and selected-file import helpers."""
-import io
+"""
+Optional Google Drive import through Google's own file picker.
+
+The browser does the Google part: the student signs in to Google in a popup, picks ONE
+file in the Google Picker, and the app receives a short-lived access token that only
+works for the files they picked (scope drive.file). The backend downloads that file
+once with the token and indexes it like an upload. Nothing is stored afterwards, and
+the app can never list or read the rest of the student's Drive.
+
+Setup (Google Cloud Console, one time): a project with the Google Picker API and the
+Google Drive API enabled, an OAuth client of type "Web application" whose authorized
+JavaScript origins include the app's address, and an API key. Put the client JSON in
+backend/ (client_secret*.json, git-ignored) and the key in backend/.env:
+    GOOGLE_API_KEY=...
+The client secret inside the JSON is not used: browser apps don't need one.
+"""
 import json
-from pathlib import Path
+from urllib.error import HTTPError, URLError
+from urllib.parse import quote, urlencode
+from urllib.request import Request, urlopen
 
 import config
-import database as db
+from webpage import _SSL_CONTEXT
 
-# Read-only access lets the built-in file browser list a user's Drive. A production
-# multi-user deployment should replace this with Google Picker + drive.file.
-SCOPES = ["https://www.googleapis.com/auth/drive.readonly"]
-TOKEN_KEY = "google_drive_token"
-STATE_KEY = "google_oauth_state"
+SCOPE = "https://www.googleapis.com/auth/drive.file"
+DRIVE = "https://www.googleapis.com/drive/v3/files"
 
+# Drive type -> (export as, extension). Google Docs/Slides are exported to PDF/PPTX.
 SUPPORTED_MIME_TYPES = {
     "application/pdf": (None, ".pdf"),
     "application/vnd.openxmlformats-officedocument.presentationml.presentation": (None, ".pptx"),
@@ -25,109 +39,68 @@ class DriveError(RuntimeError):
     pass
 
 
-def configured():
-    return config.GOOGLE_CLIENT_SECRETS.exists()
-
-
-def _imports():
+def client_id():
+    """The OAuth client ID from the downloaded client JSON, or None."""
+    path = config.google_client_file()
+    if not path:
+        return None
     try:
-        from google.auth.transport.requests import Request
-        from google.oauth2.credentials import Credentials
-        from google_auth_oauthlib.flow import Flow
-        from googleapiclient.discovery import build
-        from googleapiclient.http import MediaIoBaseDownload
-    except ImportError as exc:
-        raise DriveError("Install the optional Google packages: "
-                         "pip install -r backend/requirements-optional.txt") from exc
-    return Request, Credentials, Flow, build, MediaIoBaseDownload
-
-
-def authorization_url():
-    if not configured():
-        raise DriveError("Add backend/client_secret.json to configure Google Drive")
-    _, _, Flow, _, _ = _imports()
-    flow = Flow.from_client_secrets_file(str(config.GOOGLE_CLIENT_SECRETS), scopes=SCOPES,
-                                         redirect_uri=config.GOOGLE_REDIRECT_URI)
-    url, state = flow.authorization_url(access_type="offline", include_granted_scopes="true",
-                                        prompt="consent")
-    db.set_setting(STATE_KEY, state)
-    return url
-
-
-def finish_authorization(code, state):
-    if not state or state != db.get_setting(STATE_KEY):
-        raise DriveError("Google OAuth state did not match")
-    _, _, Flow, _, _ = _imports()
-    flow = Flow.from_client_secrets_file(str(config.GOOGLE_CLIENT_SECRETS), scopes=SCOPES,
-                                         state=state, redirect_uri=config.GOOGLE_REDIRECT_URI)
-    flow.fetch_token(code=code)
-    db.set_setting(TOKEN_KEY, flow.credentials.to_json())
-    db.delete_setting(STATE_KEY)
-
-
-def credentials():
-    Request, Credentials, _, _, _ = _imports()
-    raw = db.get_setting(TOKEN_KEY)
-    if not raw:
-        raise DriveError("Google Drive is not connected")
-    creds = Credentials.from_authorized_user_info(json.loads(raw), SCOPES)
-    if creds.expired and creds.refresh_token:
-        creds.refresh(Request())
-        db.set_setting(TOKEN_KEY, creds.to_json())
-    if not creds.valid:
-        raise DriveError("Google Drive authorization has expired; connect again")
-    return creds
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    info = data.get("web") or data.get("installed") or {}
+    return info.get("client_id")
 
 
 def status():
-    connected = False
-    if configured() and db.get_setting(TOKEN_KEY):
-        try:
-            connected = credentials().valid
-        except DriveError:
-            connected = False
-    return {"configured": configured(), "connected": connected}
+    """What the frontend needs to open the picker (all of it is public by design),
+    plus what is still missing from the setup."""
+    cid, key = client_id(), config.GOOGLE_API_KEY
+    missing = []
+    if not cid:
+        missing.append("the OAuth client JSON (client_secret*.json) in backend/")
+    if not key:
+        missing.append("GOOGLE_API_KEY in backend/.env")
+    return {"configured": not missing, "missing": missing, "client_id": cid, "api_key": key or None,
+            # The Picker's app ID is the Cloud project number: the client ID's first part.
+            "app_id": cid.split("-")[0] if cid else None, "scope": SCOPE,
+            "mime_types": list(SUPPORTED_MIME_TYPES)}
 
 
-def service():
-    _, _, _, build, _ = _imports()
-    return build("drive", "v3", credentials=credentials(), cache_discovery=False)
+def _get(url, token, limit=None):
+    request = Request(url, headers={"Authorization": f"Bearer {token}"})
+    try:
+        with urlopen(request, timeout=60, context=_SSL_CONTEXT) as response:
+            data = response.read(limit + 1 if limit else -1)
+    except HTTPError as exc:
+        if exc.code in (401, 403):
+            raise DriveError("Google refused access to that file. Pick it again in the Drive picker.") from exc
+        if exc.code == 404:
+            raise DriveError("That Drive file was not found or is not shared with CourseMate.") from exc
+        raise DriveError(f"Google Drive answered {exc.code}") from exc
+    except (URLError, TimeoutError, OSError) as exc:
+        raise DriveError(f"Could not reach Google Drive ({getattr(exc, 'reason', exc)})") from exc
+    if limit and len(data) > limit:
+        raise DriveError(f"Files larger than {config.MAX_UPLOAD_MB} MB are not supported.")
+    return data
 
 
-def list_files(query="", limit=50):
-    mime_query = " or ".join(f"mimeType='{mime}'" for mime in SUPPORTED_MIME_TYPES)
-    parts = ["trashed=false", f"({mime_query})"]
-    if query.strip():
-        # Drive query strings escape backslash first, then the quote.
-        escaped = query.strip().replace("\\", "\\\\").replace("'", "\\'")
-        parts.append(f"name contains '{escaped}'")
-    response = service().files().list(
-        q=" and ".join(parts), pageSize=min(limit, 100), orderBy="modifiedTime desc",
-        fields="files(id,name,mimeType,modifiedTime,webViewLink)",
-        spaces="drive", supportsAllDrives=True, includeItemsFromAllDrives=True,
-    ).execute()
-    return response.get("files", [])
-
-
-def download_file(file_id):
-    _, _, _, _, MediaIoBaseDownload = _imports()
-    drive = service()
-    meta = drive.files().get(fileId=file_id, fields="id,name,mimeType", supportsAllDrives=True).execute()
+def download_file(file_id, access_token):
+    """Download (or export) one picked file. Returns (filename, bytes)."""
+    if not access_token:
+        raise DriveError("Missing Google access token: pick the file again.")
+    fid = quote(file_id, safe="")
+    meta = json.loads(_get(f"{DRIVE}/{fid}?" + urlencode(
+        {"fields": "id,name,mimeType", "supportsAllDrives": "true"}), access_token))
     mime = meta.get("mimeType")
     if mime not in SUPPORTED_MIME_TYPES:
-        raise DriveError("CourseMate supports Drive PDFs, PowerPoints, Docs, and Slides")
+        raise DriveError("CourseMate can import Drive PDFs, PowerPoints, Google Docs and Google Slides.")
     export_mime, extension = SUPPORTED_MIME_TYPES[mime]
-    request = (drive.files().export_media(fileId=file_id, mimeType=export_mime)
-               if export_mime else drive.files().get_media(fileId=file_id, supportsAllDrives=True))
-    output = io.BytesIO()
-    downloader = MediaIoBaseDownload(output, request)
-    done = False
-    while not done:
-        _, done = downloader.next_chunk()
-    name = Path(meta["name"]).stem + extension
-    return name, output.getvalue()
-
-
-def disconnect():
-    db.delete_setting(TOKEN_KEY)
-    db.delete_setting(STATE_KEY)
+    if export_mime:
+        url = f"{DRIVE}/{fid}/export?" + urlencode({"mimeType": export_mime})
+    else:
+        url = f"{DRIVE}/{fid}?" + urlencode({"alt": "media", "supportsAllDrives": "true"})
+    content = _get(url, access_token, limit=config.MAX_UPLOAD_MB * 1024 * 1024)
+    name = meta.get("name") or "drive-file"
+    stem = name.rsplit(".", 1)[0] if name.lower().endswith((".pdf", ".pptx")) else name
+    return stem + extension, content

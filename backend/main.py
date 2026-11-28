@@ -7,7 +7,6 @@ from typing import Optional
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 
 import config
@@ -16,6 +15,8 @@ import generator
 import google_drive
 import ingest
 import retriever
+import models
+import reindex
 import understand
 import webpage
 
@@ -30,6 +31,7 @@ app.add_middleware(
 config.UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 config.CHROMA_DIR.mkdir(parents=True, exist_ok=True)
 db.init_db()
+reindex.index_missing()      # e.g. after switching embedding model: fill its fresh index
 
 
 def require_conversation(conversation_id):
@@ -37,6 +39,24 @@ def require_conversation(conversation_id):
     if not conversation:
         raise HTTPException(status_code=404, detail="Conversation not found")
     return conversation
+
+
+class ModelChoice(BaseModel):
+    name: str
+
+
+@app.get("/models")
+def list_models():
+    """Catalog of chat models with installed flags, guidance and the current choice."""
+    return models.list_models()
+
+
+@app.put("/models/selected")
+def select_model(body: ModelChoice):
+    try:
+        return {"selected": models.select(body.name)}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @app.get("/health")
@@ -227,63 +247,26 @@ def delete_file(file_id: str):
 class DriveImport(BaseModel):
     conversation_id: str
     file_id: str
+    access_token: str
 
 
 @app.get("/google/status")
 def google_status():
+    """Client ID, API key and app ID for the Google Picker, or what is missing."""
     return google_drive.status()
-
-
-@app.get("/google/connect")
-def google_connect():
-    try:
-        return {"authorization_url": google_drive.authorization_url()}
-    except google_drive.DriveError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-
-@app.get("/google/callback", response_class=HTMLResponse)
-def google_callback(code: str, state: str):
-    try:
-        google_drive.finish_authorization(code, state)
-    except google_drive.DriveError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return """<!doctype html><html><body style="font-family:system-ui;padding:2rem">
-        <h2>Google Drive connected</h2><p>You can close this window and return to CourseMate.</p>
-        <script>
-          // Tell only the CourseMate app (never "*": any page that opened this popup
-          // would hear it). A message to a non-matching origin is silently dropped.
-          for (const origin of ORIGINS) {
-            try { window.opener && window.opener.postMessage('coursemate-google-connected', origin) } catch (e) {}
-          }
-        </script>
-        </body></html>""".replace("ORIGINS", json.dumps(config.FRONTEND_ORIGINS))
-
-
-@app.get("/google/files")
-def google_files(q: str = ""):
-    try:
-        return {"files": google_drive.list_files(q)}
-    except google_drive.DriveError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @app.post("/google/import")
 def google_import(body: DriveImport):
+    """Import one file the student picked in the Google Picker, using the short-lived
+    access token the picker flow gave the browser (scope drive.file: that file only)."""
     require_conversation(body.conversation_id)
     try:
-        name, content = google_drive.download_file(body.file_id)
+        name, content = google_drive.download_file(body.file_id, body.access_token)
     except google_drive.DriveError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-
     return ingest_file(body.conversation_id, safe_filename(name), lambda path: path.write_bytes(content),
                        origin="google_drive", external_id=body.file_id)
-
-
-@app.delete("/google/connection")
-def google_disconnect():
-    google_drive.disconnect()
-    return {"connected": False}
 
 
 class CardUpdate(BaseModel):
@@ -406,12 +389,15 @@ def ask(body: Question):
             request = understand.Request("topic_set", question, topic=topic, count=request.count,
                                          more=True, clamped_from=request.clamped_from)
 
+    model = models.current()
+
     # 2. Resolve follow-ups. History is used ONLY for real follow-ups: handing the
     #    model "History of AI" while it answers "AI security" made it drift back.
     follow_up = request.kind != "file_set" and generator.needs_rewrite(
         request.topic, history, short_is_follow_up=request.kind == "question")
     search_query = (generator.standalone_question(request.topic, history,
-                                                  short_is_follow_up=request.kind == "question")
+                                                  short_is_follow_up=request.kind == "question",
+                                                  model=model)
                     if follow_up else request.topic)
     generation_history = history if follow_up else None
 
@@ -448,11 +434,11 @@ def ask(body: Question):
         result = generator.generate_cards(
             search_query if request.kind == "question" else question, hits,
             history=generation_history, mode=request.kind, count=count, avoid=existing,
-            topic=search_query if request.kind == "topic_set" else "")
+            topic=search_query if request.kind == "topic_set" else "", model=model)
     except generator.GenerationError as exc:
         print("Generation failed:", exc)
-        message = (f"The local model ({config.LLM_MODEL}) is not responding. "
-                   "Start Ollama (`ollama serve`) and try again.")
+        message = (f"The local model ({model}) is not responding. Start Ollama "
+                   f"(`ollama serve`), check `ollama list` shows {model}, and try again.")
         db.add_message(conversation_id, "assistant", message, "error")
         raise HTTPException(status_code=503, detail=message) from exc
     if not result["answerable"]:
@@ -473,4 +459,5 @@ def ask(body: Question):
     cards = db.add_cards(conversation_id, assistant["id"], result["cards"], label=label)
     return {"answerable": True, "kind": "success", "question": question,
             "search_query": search_query, "request": request.kind, "requested": count,
-            "label": label, "cards": cards, "message": text, "conversation_id": conversation_id}
+            "label": label, "cards": cards, "message": text, "conversation_id": conversation_id,
+            "model": model}

@@ -1,6 +1,5 @@
-# Optional features. CourseMate runs without these; the matching buttons/tools
+# Optional features. CourseMate runs without these (Google Drive import needs no
+# extra packages: it uses Google's picker in the browser); the matching buttons/tools
 # report what to install when they are missing.
 #   pip install -r requirements-optional.txt
-google-api-python-client>=2.150,<3   # Google Drive import
-google-auth-oauthlib>=1.2,<2
 mcp>=2,<3                            # stdio MCP server (mcp_server.py)

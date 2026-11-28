@@ -1,0 +1,35 @@
+question,in_content,expected_file,keyword
+What is an intelligent agent?,yes,01_Intro_AI_and_Agents.pdf,agent
+What are the inputs to an agent acting in an environment?,yes,01_Intro_AI_and_Agents.pdf,inputs
+What is a hierarchical controller?,yes,02_Agent_Architectures.pdf,hierarch
+What does an agent's belief state represent?,yes,02_Agent_Architectures.pdf,belief
+How does breadth-first search work?,yes,03_Uninformed_Search.pdf,breadth
+What data structure does depth-first search use for the frontier?,yes,03_Uninformed_Search.pdf,depth
+What makes a heuristic admissible?,yes,04_Heuristic_Search_Astar.pdf,admissib
+Is A* search optimal?,yes,04_Heuristic_Search_Astar.pdf,optimal
+What is a constraint satisfaction problem?,yes,05_Constraint_Satisfaction.pdf,constraint
+What are the variables and domains in map colouring?,yes,05_Constraint_Satisfaction.pdf,colour
+How do agents reason about other agents in games?,yes,06_Games_Multiagent.pdf,agent
+What is the probability of a conjunction of events?,yes,07_Probability.pdf,probab
+What is conditional probability?,yes,07_Probability.pdf,conditional
+What is a Markov decision process?,yes,08_Markov_Decision_Processes.pdf,markov
+What does the discount factor do in an MDP?,yes,08_Markov_Decision_Processes.pdf,discount
+How does value iteration work?,yes,08_Markov_Decision_Processes.pdf,value iteration
+How does Q-learning update values?,yes,09_Reinforcement_Learning.pdf,q-learning
+What is the exploration versus exploitation trade-off?,yes,09_Reinforcement_Learning.pdf,explor
+How is Bayes' rule used to learn from data?,yes,10_Bayesian_Learning.pdf,bayes
+What is a prior probability over models?,yes,10_Bayesian_Learning.pdf,prior
+What is a neural network?,yes,11_Neural_Networks.pdf,neural
+How are the weights of a neural network learned?,yes,11_Neural_Networks.pdf,weight
+What is blockchain?,no,,
+Who won the 2022 World Cup?,no,,
+What is the capital of Nepal?,no,,
+Explain the TCP three-way handshake.,no,,
+How do I bake sourdough bread?,no,,
+How does photosynthesis work in plants?,no,,
+What caused the French Revolution?,no,,
+How do vaccines train the immune system?,no,,
+What is SQL injection?,no,,
+Who wrote Hamlet?,no,,
+How does HTTPS encryption protect websites?,no,,
+What is the GDP of Japan?,no,,

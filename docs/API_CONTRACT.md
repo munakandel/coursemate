@@ -80,13 +80,14 @@ Each card's `source` is always one of the retrieved evidence labels. The model c
 - `DELETE /flashcards/{id}` removes one card: it is hidden but kept as `removed`, so later requests in the chat don't generate it again.
 - `DELETE /conversations/{id}/flashcards` deletes all of the chat's cards, removed ones included (a fresh start).
 
+## Models
+
+- `GET /models` returns `{ollama_running, selected, default, models: [...]}`. Each model has `name`, `label`, `tier`, `speed`, `time`, `ram_gb`, `best_for`, `recommended`, `installed`, `broken` (listed by Ollama but its files are missing) and `pull` (the `ollama pull` command when not installed).
+- `PUT /models/selected` with `{"name":"qwen2.5:7b"}` saves the model for this machine; `400` if it isn't installed. `/ask` replies include the `model` used.
+
 ## Google Drive
 
-- `GET /google/status`
-- `GET /google/connect`
-- `GET /google/callback` is the OAuth redirect.
-- `GET /google/files?q={query}`
-- `POST /google/import` with `{"conversation_id":"conv_123","file_id":"google-id"}`
-- `DELETE /google/connection`
+The browser runs Google's sign-in and picker (scope `drive.file`); the backend only downloads the picked file.
 
-Google Drive routes require `backend/client_secret.json` and the optional Google packages in `backend/requirements.txt`.
+- `GET /google/status` returns `{configured, missing, client_id, api_key, app_id, scope, mime_types}`: everything the picker needs (all public by design; the client secret is never sent), or what setup is missing.
+- `POST /google/import` with `{"conversation_id":"conv_123","file_id":"google-id","access_token":"ya29..."}` downloads (or exports Docs/Slides to PDF/PPTX) and indexes the file. `400` with a reason if Google refuses or the type is unsupported.
