@@ -16,12 +16,12 @@ Rules:
 - Otherwise create {min_c} to {max_c} flashcards.
 - Each card covers ONE idea. "front" is a standalone study question; "back" is its answer.
 - Each answer is at most {max_w} words.
-- Each card's "source" must be copied exactly from the [Source: ...] label of the context it came from.
+- Each card's "source" is the NUMBER of the context block it came from, e.g. 2 for block [2].
 - Do not use outside knowledge. Do not invent sources.
 {coverage_rule}
 
 Return JSON only, in this format:
-{{"answerable": true, "cards": [{{"front": "...", "back": "...", "source": "..."}}]}}
+{{"answerable": true, "cards": [{{"front": "...", "back": "...", "source": 1}}]}}
 
 Recent conversation (may clarify pronouns; it is not evidence):
 {history}
@@ -34,7 +34,8 @@ Question: {question}
 
 
 def build_prompt(question, hits, history=None, mode="question"):
-    context = "\n\n".join(f"[Source: {h['source']}]\n{h['text']}" for h in hits)
+    context = "\n\n".join(f"[{i}] (from {h['source']})\n{h['text']}"
+                            for i, h in enumerate(hits, start=1))
     history_text = "\n".join(f"{m['role']}: {m['content']}" for m in (history or [])) or "(none)"
     broad = mode == "study_set"
     task = ("Create a useful study set from the attached-file evidence below. The user's request "
@@ -59,43 +60,72 @@ def parse_json(raw):
             return None
 
 
+class GenerationError(RuntimeError):
+    """The local LLM could not be reached or failed while generating."""
+
+
+def _normalize(label):
+    return re.sub(r"\s+", " ", str(label)).strip().lower()
+
+
+def resolve_source(cited, hits):
+    """Map the model's citation to a retrieved hit, or None if it cites nothing we sent.
+
+    The model is asked for a block number. As a fallback an exact (case/space-
+    insensitive) source label is accepted. Substring matching is deliberately NOT
+    used: "page 1" is a substring of "page 12" and would silently mis-cite.
+    """
+    if isinstance(cited, bool):
+        return None
+    if isinstance(cited, (int, float)) and float(cited).is_integer():
+        index = int(cited)
+    else:
+        text = str(cited or "").strip()
+        m = re.fullmatch(r"\[?\s*(\d+)\s*\]?", text)
+        if m:
+            index = int(m.group(1))
+        else:
+            wanted = _normalize(text)
+            return next((h for h in hits if _normalize(h["source"]) == wanted), None)
+    return hits[index - 1] if 1 <= index <= len(hits) else None
+
+
 def validate(data, hits, require_file_coverage=False):
-    """Keep only well-formed cards whose source really was retrieved."""
+    """Keep only well-formed cards whose citation points at a retrieved block."""
     if not isinstance(data, dict):
         return None
     if data.get("answerable") is False:
         return {"answerable": False}
-    valid_sources = {h["source"] for h in hits}
-    source_file_ids = {h["source"]: h.get("file_id") for h in hits}
+    raw_cards = data.get("cards")
+    if not isinstance(raw_cards, list):
+        return None
     cards = []
     seen_fronts = set()
-    for c in data.get("cards", []):
+    for c in raw_cards:
         if not isinstance(c, dict) or not c.get("front") or not c.get("back"):
             continue
-        src = str(c.get("source", ""))
-        if src not in valid_sources:              # fix near-misses, drop invented sources
-            match = [s for s in valid_sources
-                     if src and (s.lower() in src.lower() or src.lower() in s.lower())]
-            if not match:
-                continue
-            src = match[0]
-        words = str(c["back"]).split()
-        hit = next(h for h in hits if h["source"] == src)
+        hit = resolve_source(c.get("source"), hits)
+        if hit is None:                              # invented or out-of-range citation
+            continue
         front = str(c["front"]).strip()
         front_key = re.sub(r"[^a-z0-9]+", " ", front.lower()).strip()
         if front_key in seen_fronts:
             continue
         seen_fronts.add(front_key)
+        words = str(c["back"]).split()
         cards.append({"front": front,
                       "back": " ".join(words[:config.MAX_CARD_WORDS]),
-                      "source": src, "source_url": hit.get("source_url")})
+                      "source": hit["source"], "source_url": hit.get("source_url"),
+                      "file_id": hit.get("file_id")})
     if not cards:
         return None
     required_file_ids = {h.get("file_id") for h in hits if h.get("file_id")}
-    covered_file_ids = {source_file_ids.get(card["source"]) for card in cards}
+    covered_file_ids = {card["file_id"] for card in cards}
     if (require_file_coverage and len(required_file_ids) <= config.MAX_CARDS
             and not required_file_ids.issubset(covered_file_ids)):
         return None
+    for card in cards:
+        card.pop("file_id")
     return {"answerable": True, "cards": cards[:config.MAX_CARDS]}
 
 
@@ -103,12 +133,17 @@ def generate_cards(question, hits, history=None, mode="question", retries=1):
     """Returns {"answerable": True, "cards": [...]} or {"answerable": False}."""
     prompt = build_prompt(question, hits, history, mode)
     for _ in range(retries + 1):
-        resp = ollama.chat(
-            model=config.LLM_MODEL,
-            messages=[{"role": "user", "content": prompt}],
-            format="json",                          # ask Ollama for valid JSON
-            options={"temperature": config.LLM_TEMPERATURE},
-        )
+        try:
+            resp = ollama.chat(
+                model=config.LLM_MODEL,
+                messages=[{"role": "user", "content": prompt}],
+                format="json",                      # ask Ollama for valid JSON
+                options={"temperature": config.LLM_TEMPERATURE},
+            )
+        except Exception as exc:                    # connection refused, model missing, ...
+            raise GenerationError(
+                f"The local model ({config.LLM_MODEL}) is unavailable. Is Ollama running? "
+                f"({type(exc).__name__}: {exc})") from exc
         result = validate(parse_json(resp["message"]["content"]), hits,
                           require_file_coverage=(mode == "study_set"))
         if result is not None:
