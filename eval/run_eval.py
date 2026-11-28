@@ -31,8 +31,7 @@ def eval_conversation():
         raise SystemExit("No ready files. Upload the course files through the app first.")
     conversation = call("POST", "/conversations", {"title": f"Eval {time.strftime('%Y-%m-%d %H:%M')}"})
     call("PUT", f"/conversations/{conversation['id']}/files", {"file_ids": file_ids})
-    print(f"Evaluating in {conversation['id']} with {len(file_ids)} files
-")
+    print(f"Evaluating in {conversation['id']} with {len(file_ids)} files\n")
     return conversation["id"]
 
 

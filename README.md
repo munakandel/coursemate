@@ -25,10 +25,11 @@ coursemate/
 │   ├── requirements-optional.txt   MCP server
 │   └── requirements-dev.txt    pytest
 ├── frontend/                   React + Vite + Swiper
-│   ├── src/                    app code
-│   └── mock/                   fake API responses
+│   └── src/                    app code
 ├── eval/
-│   ├── test_questions.csv      in-content and out-of-content questions
+│   ├── test_questions.csv      original course question set
+│   ├── demo_questions.csv      22 in-content + 12 off-topic questions for demo_files/
+│   ├── compare_embeddings.py   compares embedding models on the demo set
 │   ├── tune_threshold.py       picks the best relevance threshold
 │   └── run_eval.py             full evaluation (accuracy, F1, source hit rate)
 ├── demo_files/                 small AI lecture files for testing

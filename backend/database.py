@@ -153,20 +153,16 @@ def _insert_conversation(con, cid, title):
                 (cid, title, stamp, stamp))
 
 
-def ensure_conversation(conversation_id=None):
+def ensure_conversation():
+    """Make sure a first chat exists; on a fresh install it gets every library file."""
     with connect() as con:
-        if conversation_id:
-            row = con.execute("SELECT * FROM conversations WHERE id = ?", (conversation_id,)).fetchone()
-            if row:
-                return dict(row)
         row = con.execute("SELECT * FROM conversations ORDER BY created_at LIMIT 1").fetchone()
-        if row and conversation_id is None:
+        if row:
             return dict(row)
-        cid = conversation_id or "conv_" + uuid.uuid4().hex[:10]
+        cid = "conv_" + uuid.uuid4().hex[:10]
         _insert_conversation(con, cid, "New conversation")
-        if conversation_id is None:
-            con.execute("INSERT OR IGNORE INTO conversation_files (conversation_id, file_id) "
-                        "SELECT ?, file_id FROM files", (cid,))
+        con.execute("INSERT OR IGNORE INTO conversation_files (conversation_id, file_id) "
+                    "SELECT ?, file_id FROM files", (cid,))
         return dict(con.execute("SELECT * FROM conversations WHERE id = ?", (cid,)).fetchone())
 
 

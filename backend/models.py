@@ -50,16 +50,16 @@ def _base(name):
 
 
 def installed():
-    """{name: details} of chat models Ollama has, or None if Ollama isn't running.
+    """{name: details} of chat models Ollama lists, or None if Ollama isn't running.
 
-    Tags that point at the same weights (llama3.1:latest = llama3.1:8b) are merged.
+    Tags that point at the same weights (llama3.1:latest = llama3.1:8b) are merged;
+    "broken" marks models whose files are gone (listed, but they can't run).
     """
     try:
         import ollama
         listing = ollama.list().models
     except Exception:
         return None
-    broken.clear()
     by_digest = {}
     for m in listing:
         family = (m.details.family or "").lower() if m.details else ""
@@ -73,18 +73,12 @@ def installed():
     for info in by_digest.values():
         # Prefer the explicit tag ("llama3.1:8b") over a bare alias ("llama3.1").
         names = sorted(set(info["names"]), key=lambda n: (":" not in n, n))
-        if not _loadable(ollama, names[0]):
-            broken[names[0]] = info
-            continue
-        out[names[0]] = {**info, "aliases": names[1:]}
+        # `ollama list` can show a model whose files are gone; it can't run.
+        out[names[0]] = {**info, "aliases": names[1:], "broken": not _loadable(ollama, names[0])}
     return out
 
 
-broken = {}     # listed by Ollama but unusable (files missing): shown with a re-pull hint
-
-
 def _loadable(ollama, name):
-    """`ollama list` can show a model whose files are gone; `show` then fails."""
     try:
         ollama.show(name)
         return True
@@ -107,6 +101,11 @@ def _match(entry_name, have):
     return None
 
 
+def usable(have):
+    """Installed models that can actually run (None stays None: Ollama is down)."""
+    return None if have is None else {n: i for n, i in have.items() if not i["broken"]}
+
+
 def list_models():
     have = installed()
     running = have is not None
@@ -114,14 +113,13 @@ def list_models():
     models, matched = [], set()
     for entry in CATALOG:
         name = _match(entry["name"], have)
-        if name:
-            matched.add(name)
-        damaged = next((b for b in broken if entry["name"] in (b, _base(b), b.split(":")[0])), None)
-        models.append({**entry, "name": name or entry["name"], "installed": bool(name),
-                       "size_gb": have.get(name, {}).get("size_gb"),
-                       "aliases": have.get(name, {}).get("aliases", []),
-                       "broken": bool(damaged) and not name,
-                       "pull": None if name else f"ollama pull {damaged or entry['name']}"})
+        matched.add(name)
+        info = have.get(name, {})
+        ok = bool(name) and not info["broken"]
+        models.append({**entry, "name": name or entry["name"], "installed": ok,
+                       "broken": bool(info.get("broken")), "size_gb": info.get("size_gb"),
+                       "aliases": info.get("aliases", []),
+                       "pull": None if ok else f"ollama pull {name or entry['name']}"})
     for name, info in have.items():                         # installed, not in the catalog
         if name in matched:
             continue
@@ -131,16 +129,17 @@ def list_models():
                        "speed": speed if size else "unknown", "ram_gb": None,
                        "best_for": f"{info['params'] or 'Unknown'} parameters. Try it on a short "
                                    "question first.",
-                       "installed": True, "size_gb": info["size_gb"],
-                       "aliases": info["aliases"], "pull": None})
-    return {"ollama_running": running, "selected": current(have if running else None),
+                       "installed": not info["broken"], "broken": info["broken"],
+                       "size_gb": info["size_gb"], "aliases": info["aliases"],
+                       "pull": f"ollama pull {name}" if info["broken"] else None})
+    return {"ollama_running": running, "selected": current(usable(have) if running else None),
             "default": config.LLM_MODEL, "models": models}
 
 
 def current(have=None):
     """The model to use: the saved choice if still installed, else the config default,
     else the most recommended installed model."""
-    have = installed() if have is None else have
+    have = usable(installed()) if have is None else have
     saved = db.get_setting(SETTING)
     if not have:                                  # Ollama down: keep the choice, fail later
         return saved or config.LLM_MODEL
@@ -156,8 +155,8 @@ def current(have=None):
 
 
 def select(name):
-    """Save the choice. Raises ValueError if this machine doesn't have the model."""
-    have = installed()
+    """Save the choice. Raises ValueError if this machine can't run the model."""
+    have = usable(installed())
     if have is None:
         raise ValueError("Ollama is not running, so models can't be checked. Start it with `ollama serve`.")
     names = {n for key, info in have.items() for n in [key] + info["aliases"]}

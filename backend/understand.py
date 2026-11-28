@@ -62,9 +62,6 @@ class Request:
     more: bool = False              # "give me 3 more": continue the previous request
     clamped_from: Optional[int] = None   # the number asked for when it exceeded the cap
 
-    @property
-    def is_set(self):
-        return self.kind in ("topic_set", "file_set")
 
 
 def _count(text):
