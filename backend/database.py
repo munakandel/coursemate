@@ -352,6 +352,13 @@ def delete_conversation(conversation_id):
     return bool(deleted)
 
 
+# ---------------------------------------------------------------- settings
+def get_setting(key):
+    with connect() as con:
+        row = con.execute("SELECT value FROM app_settings WHERE key = ?", (key,)).fetchone()
+    return row["value"] if row else None
+
+
 def set_setting(key, value):
     with connect() as con:
         con.execute("INSERT INTO app_settings(key, value) VALUES (?, ?) "
