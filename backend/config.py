@@ -28,6 +28,10 @@ MIN_CHUNK_WORDS = 8          # skip near-empty slides/pages ("Thank you!")
 
 # --- Retrieval ---
 TOP_K = 5                    # how many chunks to retrieve per question
+HYBRID_SEARCH = True         # fuse keyword (BM25) and vector rankings
+HYBRID_CANDIDATES = 20       # candidates taken from each ranking before fusion
+RRF_K = 60                   # Reciprocal Rank Fusion constant (standard value)
+DUPLICATE_CONTAINMENT = 0.9  # chunks whose words are >= 90% inside another = same slide
 RELEVANCE_THRESHOLD = 0.35   # best cosine similarity must reach this, else refuse.
                              # Tune this in Stage 3 with in/out-of-content questions.
 BROAD_CHUNKS_PER_FILE = 4    # balanced coverage for "generate flashcards" requests

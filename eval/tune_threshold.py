@@ -15,8 +15,7 @@ import retriever  # noqa: E402
 rows = list(csv.DictReader(open(Path(__file__).parent / "test_questions.csv", encoding="utf-8")))
 scored = []
 for r in rows:
-    hits = retriever.search(r["question"], k=1)
-    best = hits[0]["similarity"] if hits else 0.0
+    best = retriever.best_similarity(retriever.search(r["question"]))
     scored.append((best, r["in_content"].strip().lower() == "yes", r["question"]))
 
 print(f"{'best_sim':>8}  in_content  question")

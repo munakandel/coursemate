@@ -1,10 +1,13 @@
 """
-Stage 2-3: Embeddings, vector database and search.
+Stage 2-3: Embeddings, vector database and hybrid (vector + keyword) search.
 
 Try retrieval from the command line after uploading files:
     python retriever.py "What is A* search?"
 """
+import math
+import re
 import sys
+from collections import Counter
 
 import chromadb
 from sentence_transformers import SentenceTransformer
@@ -13,6 +16,7 @@ import config
 
 _model = None
 _collection = None
+_lexical_cache = {}   # file_id -> [(chunk_id, doc, meta, Counter(tokens), length)]
 
 
 def get_model():
@@ -45,52 +49,181 @@ def reset_collection():
     except Exception:           # collection did not exist yet
         pass
     _collection = None
+    _lexical_cache.clear()
     return get_collection()
 
 
 # ---------------------------------------------------------------- write
+def _metadata(file_id, chunk):
+    meta = {"file_id": file_id, "filename": chunk["filename"], "location": chunk["location"],
+            "num": chunk["num"], "source": chunk["source"]}
+    if chunk.get("source_url"):             # Chroma metadata values cannot be None
+        meta["source_url"] = chunk["source_url"]
+    return meta
+
+
 def add_chunks(file_id, chunks):
     if not chunks:
         return 0
-    col = get_collection()
-    col.add(
+    get_collection().add(
         ids=[f"{file_id}_{i}" for i in range(len(chunks))],
         documents=[c["text"] for c in chunks],
         embeddings=embed([c["text"] for c in chunks]),
-        metadatas=[{"file_id": file_id, "filename": c["filename"], "location": c["location"],
-                    "num": c["num"], "source": c["source"]} for c in chunks],
+        metadatas=[_metadata(file_id, c) for c in chunks],
     )
+    _lexical_cache.pop(file_id, None)
     return len(chunks)
 
 
 def delete_file_chunks(file_id):
     get_collection().delete(where={"file_id": file_id})
+    _lexical_cache.pop(file_id, None)
+
+
+def _hit(chunk_id, doc, meta, similarity):
+    return {"id": chunk_id, "text": doc, "source": meta["source"],
+            "source_url": meta.get("source_url"), "file_id": meta["file_id"],
+            "source_type": "web" if meta.get("source_url") else "course",
+            "similarity": similarity}
+
+
+# ---------------------------------------------------------------- keyword search (BM25)
+_TOKEN = re.compile(r"[a-z0-9]+(?:\*|\+\+|#)?")    # keeps "a*", "c++", "c#" intact
+_STOPWORDS = set("""a an and are as at be by can do does for from has have how i in is it its
+of on or that the their them then there these they this to was what when where which who
+why will with you your about into than also more most such each other""".split())
+
+
+def tokenize(text):
+    return [t for t in _TOKEN.findall(text.lower()) if t not in _STOPWORDS]
+
+
+def _rows(res):
+    out = []
+    for chunk_id, doc, meta in zip(res["ids"], res["documents"], res["metadatas"]):
+        tokens = tokenize(doc)
+        out.append((chunk_id, doc, meta, Counter(tokens), len(tokens)))
+    return out
+
+
+def _lexical_rows(file_ids):
+    col = get_collection()
+    if file_ids is None:                        # whole collection (CLI / threshold tuning)
+        return _rows(col.get(include=["documents", "metadatas"]))
+    rows = []
+    for file_id in file_ids:
+        if file_id not in _lexical_cache:       # a file's chunks never change once indexed
+            _lexical_cache[file_id] = _rows(
+                col.get(where={"file_id": file_id}, include=["documents", "metadatas"]))
+        rows.extend(_lexical_cache[file_id])
+    return rows
+
+
+def bm25_search(question, file_ids=None, n=config.HYBRID_CANDIDATES, k1=1.5, b=0.75):
+    """Rank chunks by Okapi BM25 keyword score. Returns [(chunk_id, doc, meta, score)]."""
+    terms = set(tokenize(question))
+    rows = _lexical_rows(file_ids)
+    if not terms or not rows:
+        return []
+    avg_len = (sum(r[4] for r in rows) / len(rows)) or 1
+    df = {t: sum(1 for r in rows if t in r[3]) for t in terms}
+    idf = {t: math.log(1 + (len(rows) - df[t] + 0.5) / (df[t] + 0.5)) for t in terms}
+    scored = []
+    for chunk_id, doc, meta, tf, length in rows:
+        score = sum(idf[t] * tf[t] * (k1 + 1) / (tf[t] + k1 * (1 - b + b * length / avg_len))
+                    for t in terms if tf[t])
+        if score > 0:
+            scored.append((chunk_id, doc, meta, score))
+    scored.sort(key=lambda row: row[3], reverse=True)
+    return scored[:n]
 
 
 # ---------------------------------------------------------------- read
-def search(question, k=config.TOP_K, file_ids=None):
-    """Return the top-k chunks, best first, each with a similarity score (0-1)."""
+def vector_search(query_embedding, k, file_ids=None):
+    """Return the top-k chunks by cosine similarity, best first."""
     col = get_collection()
-    if col.count() == 0:
+    count = col.count()
+    if count == 0:
         return []
+    query = {"query_embeddings": [query_embedding], "n_results": min(k, count)}
+    if file_ids is not None:
+        query["where"] = {"file_id": {"$in": file_ids}}
+    res = col.query(**query)
+    return [_hit(i, doc, meta, round(1 - dist, 4))            # cosine distance -> similarity
+            for i, doc, meta, dist in zip(res["ids"][0], res["documents"][0],
+                                          res["metadatas"][0], res["distances"][0])]
+
+
+def search(question, k=config.TOP_K, file_ids=None, hybrid=None):
+    """Return the top-k chunks, best first, each with its cosine similarity (0-1).
+
+    Hybrid mode fuses the vector ranking with a BM25 keyword ranking using
+    Reciprocal Rank Fusion, so exact terms ("A*", "MDP", "Q-learning") can surface a
+    chunk the embedding model ranks low. Every hit still carries its cosine
+    similarity, which is what is_relevant() compares with the tuned threshold.
+    """
     if file_ids is not None and not file_ids:
         return []
-    where = {"file_id": {"$in": file_ids}} if file_ids is not None else None
-    query = {"query_embeddings": embed([question]), "n_results": min(k, col.count())}
-    if where:
-        query["where"] = where
-    res = col.query(**query)
-    hits = []
-    for doc, meta, dist in zip(res["documents"][0], res["metadatas"][0], res["distances"][0]):
-        hits.append({"text": doc, "source": meta["source"], "source_url": None,
-                     "file_id": meta["file_id"], "source_type": "course",
-                     "similarity": round(1 - dist, 4)})  # cosine distance -> similarity
-    return hits
+    hybrid = config.HYBRID_SEARCH if hybrid is None else hybrid
+    query_embedding = embed([question])[0]
+    vector_hits = vector_search(query_embedding, config.HYBRID_CANDIDATES, file_ids)
+    if not hybrid:
+        return diversify(vector_hits, k)
+
+    keyword_hits = bm25_search(question, file_ids)
+    fused = Counter()
+    for rank, hit in enumerate(vector_hits):
+        fused[hit["id"]] += 1 / (config.RRF_K + rank + 1)
+    for rank, row in enumerate(keyword_hits):
+        fused[row[0]] += 1 / (config.RRF_K + rank + 1)
+
+    by_id = {hit["id"]: hit for hit in vector_hits}
+    keyword_only = [row for row in keyword_hits if row[0] not in by_id]
+    if keyword_only:                            # give keyword-only hits a real cosine score
+        res = get_collection().get(ids=[row[0] for row in keyword_only], include=["embeddings"])
+        cosine = {i: float(sum(a * b for a, b in zip(e, query_embedding)))
+                  for i, e in zip(res["ids"], res["embeddings"])}
+        for chunk_id, doc, meta, _score in keyword_only:
+            by_id[chunk_id] = _hit(chunk_id, doc, meta, round(cosine.get(chunk_id, 0.0), 4))
+    return diversify([by_id[chunk_id] for chunk_id, _ in fused.most_common()], k)
+
+
+def diversify(hits, k, min_containment=config.DUPLICATE_CONTAINMENT):
+    """Keep the best k distinct hits, merging build steps of the same slide.
+
+    Lecture PDFs export each animation step of a slide as its own page: page 29 is
+    page 28 plus a few lines. Those would fill every slot with one slide. When most
+    of one chunk's words are inside another, they are treated as one slide: the
+    fuller text is kept at the better rank, with the higher similarity score.
+    """
+    kept, kept_tokens = [], []
+    for hit in hits:
+        tokens = set(tokenize(hit["text"]))
+        for i, other in enumerate(kept_tokens):
+            smaller = min(len(tokens), len(other))
+            if smaller < 5:                         # too few words to call it a copy
+                continue
+            if len(tokens & other) / smaller >= min_containment:
+                if len(tokens) > len(other):        # this build step shows more
+                    best = max(kept[i]["similarity"] or 0, hit["similarity"] or 0)
+                    kept[i] = {**hit, "similarity": best}
+                    kept_tokens[i] = tokens
+                break
+        else:
+            if len(kept) == k:
+                break
+            kept.append(hit)
+            kept_tokens.append(tokens)
+    return kept
+
+
+def best_similarity(hits):
+    return max((h["similarity"] for h in hits if h["similarity"] is not None), default=0.0)
 
 
 def is_relevant(hits):
-    """Layer 1 of the 'not in content' check: is the best match close enough?"""
-    return bool(hits) and hits[0]["similarity"] >= config.RELEVANCE_THRESHOLD
+    """Layer 1 of the 'not in content' check: is the closest chunk close enough?"""
+    return best_similarity(hits) >= config.RELEVANCE_THRESHOLD
 
 
 def representative_chunks(file_ids, per_file=config.BROAD_CHUNKS_PER_FILE):
@@ -106,8 +239,8 @@ def representative_chunks(file_ids, per_file=config.BROAD_CHUNKS_PER_FILE):
     by_file = []
     for file_id in file_ids:
         result = col.get(where={"file_id": file_id}, include=["documents", "metadatas"])
-        rows = sorted(zip(result["documents"], result["metadatas"]),
-                      key=lambda row: (row[1].get("num", 0), row[1].get("source", "")))
+        rows = sorted(zip(result["ids"], result["documents"], result["metadatas"]),
+                      key=lambda row: (row[2].get("num", 0), row[2].get("source", "")))
         if not rows:
             continue
         count = min(per_file, len(rows))
@@ -117,14 +250,11 @@ def representative_chunks(file_ids, per_file=config.BROAD_CHUNKS_PER_FILE):
         file_hits = []
         seen_sources = set()
         for index in indices:
-            document, meta = rows[index]
-            source = meta["source"]
-            if source in seen_sources:
+            chunk_id, document, meta = rows[index]
+            if meta["source"] in seen_sources:
                 continue
-            seen_sources.add(source)
-            file_hits.append({"text": document, "source": source, "source_url": None,
-                              "file_id": meta["file_id"], "source_type": "course",
-                              "similarity": None})
+            seen_sources.add(meta["source"])
+            file_hits.append(_hit(chunk_id, document, meta, None))
         by_file.append(file_hits)
     # Interleave files so a small model does not spend its whole card budget on
     # the first document before seeing evidence from the next one.
@@ -137,6 +267,9 @@ if __name__ == "__main__":
     q = " ".join(sys.argv[1:]) or "What is A* search?"
     results = search(q)
     print(f"Question: {q}\nThreshold: {config.RELEVANCE_THRESHOLD}  "
-          f"Relevant: {is_relevant(results)}\n")
+          f"Relevant: {is_relevant(results)}  Hybrid: {config.HYBRID_SEARCH}\n")
     for h in results:
         print(f"{h['similarity']:.3f}  [{h['source']}]  {h['text'][:120]!r}")
+    print("\nKeyword (BM25) top 5:")
+    for _id, doc, meta, score in bm25_search(q, n=5):
+        print(f"{score:6.2f}  [{meta['source']}]  {doc[:100]!r}")
