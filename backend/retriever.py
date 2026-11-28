@@ -22,13 +22,31 @@ _lexical_cache = {}   # file_id -> [(chunk_id, doc, meta, Counter(tokens), lengt
 def get_model():
     global _model
     if _model is None:
-        _model = SentenceTransformer(
-            config.EMBED_MODEL, local_files_only=config.EMBED_LOCAL_FILES_ONLY)
+        try:                        # normal case: no network call on every start
+            _model = SentenceTransformer(config.EMBED_MODEL, local_files_only=True)
+        except Exception:           # first run on this machine: download it once
+            print(f"Downloading embedding model {config.EMBED_MODEL} (first run only)...")
+            _model = SentenceTransformer(config.EMBED_MODEL)
     return _model
 
 
 def embed(texts):
+    """Embed passages (chunks) for storage."""
     return get_model().encode(texts, normalize_embeddings=True).tolist()
+
+
+def embed_query(text):
+    """Embed a search query. Some models (bge) expect an instruction prefix on queries."""
+    return embed([config.EMBED_QUERY_PREFIX + text])[0]
+
+
+def collection_name():
+    """One collection per embedding model. Vectors from different models can have the
+    same length (MiniLM and bge-small are both 384), so mixing them would not error;
+    search would silently return nonsense. Switching models starts a fresh collection
+    that reindex.py (or the startup check in main.py) fills."""
+    slug = "".join(ch if ch.isalnum() else "_" for ch in config.EMBED_MODEL.split("/")[-1].lower())
+    return f"{config.COLLECTION_NAME}__{slug}"
 
 
 def get_collection():
@@ -36,8 +54,14 @@ def get_collection():
     if _collection is None:
         client = chromadb.PersistentClient(path=str(config.CHROMA_DIR))
         _collection = client.get_or_create_collection(
-            config.COLLECTION_NAME, metadata={"hnsw:space": "cosine"})
+            collection_name(), metadata={"hnsw:space": "cosine", "embed_model": config.EMBED_MODEL})
     return _collection
+
+
+def indexed_file_ids(file_ids):
+    """Which of these files already have chunks in the current model's collection."""
+    col = get_collection()
+    return {fid for fid in file_ids if col.get(where={"file_id": fid}, limit=1, include=[])["ids"]}
 
 
 def reset_collection():
@@ -45,7 +69,7 @@ def reset_collection():
     global _collection
     client = chromadb.PersistentClient(path=str(config.CHROMA_DIR))
     try:
-        client.delete_collection(config.COLLECTION_NAME)
+        client.delete_collection(collection_name())
     except Exception:           # collection did not exist yet
         pass
     _collection = None
@@ -183,7 +207,7 @@ def search(question, k=config.TOP_K, file_ids=None, hybrid=None):
     if file_ids is not None and not file_ids:
         return []
     hybrid = config.HYBRID_SEARCH if hybrid is None else hybrid
-    query_embedding = embed([question])[0]
+    query_embedding = embed_query(question)
     vector_hits = vector_search(query_embedding, config.HYBRID_CANDIDATES, file_ids)
     if not hybrid:
         return diversify(vector_hits, k)
