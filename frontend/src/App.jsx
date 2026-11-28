@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import FilesPanel from './components/FilesPanel'
 import ChatPanel from './components/ChatPanel'
 import FlashcardDeck from './components/FlashcardDeck'
@@ -22,9 +22,15 @@ export default function App() {
   const [googleStatus, setGoogleStatus] = useState({ configured: false, connected: false })
   const [driveFiles, setDriveFiles] = useState([])
   const [driveLoading, setDriveLoading] = useState(false)
-  const [loading, setLoading] = useState(false)
+  // Conversation ids with an /ask in flight; the typing indicator only shows in that conversation.
+  const [pendingIds, setPendingIds] = useState([])
   const [focusId, setFocusId] = useState(null)
   const [tab, setTab] = useState('deck')
+
+  // The conversation on screen right now. Async handlers compare against it after
+  // awaiting, so a slow response never lands in a conversation the user switched to.
+  const activeRef = useRef(null)
+  const isActive = (id) => activeRef.current === id
 
   const say = (role, text, kind) =>
     setMessages((items) => [...items, { id: msgId(), role, text, kind }])
@@ -36,8 +42,10 @@ export default function App() {
   }
 
   const openConversation = async (id) => {
+    activeRef.current = id
     setActiveId(id)
     const detail = await getConversation(id)
+    if (!isActive(id)) return            // user clicked another conversation meanwhile
     setMessages(detail.messages)
     setCards(detail.cards)
     setAttachedIds(detail.attached_file_ids)
@@ -79,14 +87,16 @@ export default function App() {
   }
 
   const handleUpload = async (file) => {
+    const conversationId = activeRef.current
+    if (!conversationId) return
     const tempId = 'tmp_' + msgId()
     setFiles((items) => [...items, {
       file_id: tempId, filename: file.name, status: 'uploading', chunks: 0,
     }])
     try {
-      const saved = await uploadFile(file, activeId)
+      const saved = await uploadFile(file, conversationId)
       setFiles((items) => items.map((item) => item.file_id === tempId ? saved : item))
-      setAttachedIds((ids) => [...ids, saved.file_id])
+      if (isActive(conversationId)) setAttachedIds((ids) => [...ids, saved.file_id])
     } catch (error) {
       setFiles((items) => items.filter((item) => item.file_id !== tempId))
       say('assistant', `Upload failed for ${file.name}: ${error.message}`, 'error')
@@ -143,11 +153,12 @@ export default function App() {
   }
 
   const handleDriveImport = async (driveFile) => {
+    const conversationId = activeRef.current
     setDriveLoading(true)
     try {
-      const saved = await importGoogleFile(activeId, driveFile.id)
+      const saved = await importGoogleFile(conversationId, driveFile.id)
       setFiles((items) => [...items, saved])
-      setAttachedIds((ids) => [...ids, saved.file_id])
+      if (isActive(conversationId)) setAttachedIds((ids) => [...ids, saved.file_id])
     } catch (error) {
       say('assistant', `Drive import failed: ${error.message}`, 'error')
     } finally {
@@ -156,21 +167,24 @@ export default function App() {
   }
 
   const handleAsk = async (question) => {
+    const conversationId = activeRef.current
     say('user', question)
-    setLoading(true)
+    setPendingIds((ids) => [...ids, conversationId])
     try {
-      const response = await askQuestion(question, activeId, webEnabled)
+      const response = await askQuestion(question, conversationId, webEnabled)
+      // The backend has saved the reply either way; only paint it if it's still on screen.
+      if (!isActive(conversationId)) return
       say('assistant', response.message, response.answerable ? 'success' : 'refusal')
       if (response.answerable) {
         setCards((previous) => [...previous, ...response.cards])
         setFocusId(response.cards[0].id)
         setTab('deck')
       }
-      await refreshConversations()
     } catch (error) {
-      say('assistant', error.message, 'error')
+      if (isActive(conversationId)) say('assistant', error.message, 'error')
     } finally {
-      setLoading(false)
+      setPendingIds((ids) => ids.filter((id) => id !== conversationId))
+      refreshConversations().catch(() => {})
     }
   }
 
@@ -188,9 +202,13 @@ export default function App() {
   }
 
   const clearCards = async () => {
-    await clearConversationCards(activeId)
-    setCards([])
-    await refreshConversations()
+    try {
+      await clearConversationCards(activeId)
+      setCards([])
+      await refreshConversations()
+    } catch (error) {
+      say('assistant', error.message, 'error')
+    }
   }
 
   return (
@@ -235,7 +253,7 @@ export default function App() {
           onToggleDone={toggleDone}
           onClear={clearCards}
         />
-        <ChatPanel messages={messages} loading={loading} onAsk={handleAsk} webEnabled={webEnabled} />
+        <ChatPanel messages={messages} loading={pendingIds.includes(activeId)} onAsk={handleAsk} webEnabled={webEnabled} />
       </main>
     </div>
   )
