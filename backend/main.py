@@ -348,7 +348,7 @@ def ask(body: Question):
         course_hits = retriever.search(search_query, file_ids=file_ids)
         # Relevance is judged on everything, but exercise slides that only pose
         # questions are not handed to the model as evidence (it would answer them).
-        hits = ([h for h in course_hits if not h["asks_only"]]
+        hits = ([h for h in course_hits if not h["low_value"]]
                 if retriever.is_relevant(course_hits) else [])
 
     if not hits:

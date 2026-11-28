@@ -44,6 +44,32 @@ def test_asks_only_ignores_slides_that_explain():
     assert not ingest.asks_only("What is search?")                   # title only
 
 
+VOCAB = {"artificial", "effective", "flying", "first", "field", "official", "offer", "of", "for"}
+
+
+def test_repair_ligatures_restores_dropped_fi_ff_fl():
+    items = [{"text": "Artifcial intelligence is efective.\nFying cars, frst feld, ofcial ofer."}]
+    ingest.repair_ligatures(items, vocab=VOCAB)
+    assert items[0]["text"] == ("Artificial intelligence is effective.\n"
+                                "Flying cars, first field, official offer.")
+
+
+def test_repair_ligatures_leaves_known_words_and_isolated_oddities_alone():
+    items = [{"text": "Hofman wrote of the frst idea for us."}]       # one broken word only
+    ingest.repair_ligatures(items, vocab=VOCAB)
+    assert items[0]["text"] == "Hofman wrote of the frst idea for us."
+
+
+def test_table_of_contents_pages_are_low_value():
+    toc = ("Table of Contents\nPart 1: Machine vs Human Learning 1\n"
+           "Part 2: The Neural Network 4\nPart 3: Security 9")
+    assert ingest.is_table_of_contents(toc) and ingest.low_value(toc)
+    dotted = "Intro .... 1\nSearch .... 5\nGames .... 12\nLogic .... 20"
+    assert ingest.is_table_of_contents(dotted)
+    prose = "A* search uses path cost.\nIt was published in 1968\nby Hart et al. in volume 4"
+    assert not ingest.is_table_of_contents(prose)
+
+
 def test_chunks_from_items_labels_sources_and_skips_tiny_pages():
     items = [{"text": "Thank you!", "location": "slide 1", "num": 1},
              {"text": "word " * 20, "location": "slide 2", "num": 2}]

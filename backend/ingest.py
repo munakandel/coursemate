@@ -94,6 +94,82 @@ def remove_repeated_lines(items, min_share=0.5):
     return items
 
 
+# ---------------------------------------------------------------- broken ligatures
+# Some PDF fonts map the "fi"/"ff"/"fl" ligature glyphs to a bare "f", so the text
+# reads "Artifcial", "efective", "fying". PyMuPDF cannot recover what the file does not
+# contain, so each unknown word is checked against a vocabulary: if inserting the lost
+# letters after an "f" gives a known word, that word is used.
+_F_WORD = re.compile(r"\b[A-Za-z]*f[A-Za-z]*\b")
+_LIGATURE_TAILS = ("i", "f", "l", "fi", "fl")
+_vocabulary = None
+
+
+def vocabulary():
+    """English word list: the embedding model's WordPiece vocabulary (~30k words)."""
+    global _vocabulary
+    if _vocabulary is None:
+        try:
+            import retriever
+            _vocabulary = {w for w in retriever.get_model().tokenizer.get_vocab()
+                           if w.isalpha() and w.islower()}
+        except Exception:                    # no model available: leave text as it is
+            _vocabulary = set()
+    return _vocabulary
+
+
+def _ligature_fix(word, vocab):
+    low = word.lower()
+    if len(low) < 3 or low in vocab:
+        return None
+    for i, ch in enumerate(low):
+        if ch != "f":
+            continue
+        for tail in _LIGATURE_TAILS:
+            if low[:i + 1] + tail + low[i + 1:] in vocab:
+                return word[:i + 1] + tail + word[i + 1:]
+    return None
+
+
+def repair_ligatures(items, vocab=None, min_distinct=3):
+    """Repair dropped ligatures across one document, in place.
+
+    Only applied when at least `min_distinct` different words need it: one odd word
+    is more likely a name or abbreviation than a broken font.
+    """
+    vocab = vocabulary() if vocab is None else vocab
+    if not vocab:
+        return items
+    fixes = {}
+    for it in items:
+        for word in set(_F_WORD.findall(it["text"])):
+            if word not in fixes:
+                fixes[word] = _ligature_fix(word, vocab)
+    fixes = {w: f for w, f in fixes.items() if f}
+    if len({w.lower() for w in fixes}) < min_distinct:
+        return items
+    for it in items:
+        it["text"] = _F_WORD.sub(lambda m: fixes.get(m.group(0), m.group(0)), it["text"])
+    return items
+
+
+# ---------------------------------------------------------------- low-value chunks
+_PAGE_REF = re.compile(r"(?:\.{2,}|\s)\d{1,4}$")      # "Part 2: Neural Networks .... 14"
+
+
+def is_table_of_contents(text, min_share=0.6):
+    """True for contents pages: most lines end in a page number. They match every
+    topic a little and teach nothing."""
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    if lines and re.match(r"(table of )?contents\b", lines[0], re.I):
+        return True
+    return len(lines) >= 4 and sum(bool(_PAGE_REF.search(l)) for l in lines) / len(lines) >= min_share
+
+
+def low_value(text):
+    """Chunks kept for relevance checks but never handed to the model as evidence."""
+    return asks_only(text) or is_table_of_contents(text)
+
+
 def asks_only(text, min_share=0.6):
     """True for exercise slides that pose questions without answering them.
 
@@ -120,10 +196,12 @@ def split_words(text, size, overlap):
     return chunks
 
 
-def chunks_from_items(items, name, source_url=None):
+def chunks_from_items(items, name, source_url=None, fix_ligatures=False):
     """Clean page/slide/section items and split them into chunk dicts for the vector DB."""
     for it in items:
         it["text"] = clean_text(it["text"])
+    if fix_ligatures:
+        repair_ligatures(items)
     items = remove_repeated_lines(items)
 
     chunks = []
@@ -136,7 +214,7 @@ def chunks_from_items(items, name, source_url=None):
         for j, piece in enumerate(split_words(text, config.CHUNK_WORDS, config.CHUNK_OVERLAP)):
             chunk = {"text": piece, "filename": name, "location": it["location"],
                      "num": it["num"], "part": j, "source": f"{name}, {it['location']}",
-                     "asks_only": asks_only(piece)}
+                     "low_value": low_value(piece)}
             if source_url:
                 chunk["source_url"] = source_url
             chunks.append(chunk)
@@ -160,7 +238,9 @@ def make_chunks(path, display_name=None, source_url=None):
         items = extract_pptx(path)
     else:
         raise ValueError("Only PDF and PPTX files are supported.")
-    return chunks_from_items(items, display_name or path.name, source_url=source_url)
+    # Ligature loss is a PDF font problem; PPTX text is stored as real Unicode.
+    return chunks_from_items(items, display_name or path.name, source_url=source_url,
+                             fix_ligatures=ext == ".pdf")
 
 
 if __name__ == "__main__":
