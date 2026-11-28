@@ -3,9 +3,9 @@ import FilesPanel from './components/FilesPanel'
 import ChatPanel from './components/ChatPanel'
 import FlashcardDeck from './components/FlashcardDeck'
 import {
-  addWebpage, askQuestion, clearConversationCards, createConversation, deleteFile,
+  addWebpage, askQuestion, clearConversationCards, createConversation, deleteConversation, deleteFile,
   getConversation, getConversations, getFiles, getGoogleFiles, getGoogleStatus, importGoogleFile,
-  connectGoogle, setConversationFiles, updateCard, uploadFile, API_ORIGIN, USE_MOCK,
+  connectGoogle, removeCard, setConversationFiles, updateCard, uploadFile, API_ORIGIN, USE_MOCK,
 } from './api'
 import './App.css'
 
@@ -24,6 +24,8 @@ export default function App() {
   // Conversation ids with an /ask in flight; the typing indicator only shows in that conversation.
   const [pendingIds, setPendingIds] = useState([])
   const [focusId, setFocusId] = useState(null)
+  const [activeSet, setActiveSet] = useState('all')    // 'all' or the message_id of one set
+  const [removed, setRemoved] = useState(null)        // { card, index } for Undo
   const [tab, setTab] = useState('deck')
 
   // The conversation on screen right now. Async handlers compare against it after
@@ -31,8 +33,8 @@ export default function App() {
   const activeRef = useRef(null)
   const isActive = (id) => activeRef.current === id
 
-  const say = (role, text, kind) =>
-    setMessages((items) => [...items, { id: msgId(), role, text, kind }])
+  const say = (role, text, kind, id = msgId()) =>
+    setMessages((items) => [...items, { id, role, text, kind }])
 
   const refreshConversations = async () => {
     const data = await getConversations()
@@ -43,6 +45,8 @@ export default function App() {
   const openConversation = async (id) => {
     activeRef.current = id
     setActiveId(id)
+    setActiveSet('all')
+    setRemoved(null)
     const detail = await getConversation(id)
     if (!isActive(id)) return            // user clicked another conversation meanwhile
     setMessages(detail.messages)
@@ -180,9 +184,12 @@ export default function App() {
       const response = await askQuestion(question, conversationId)
       // The backend has saved the reply either way; only paint it if it's still on screen.
       if (!isActive(conversationId)) return
-      say('assistant', response.message, response.kind || (response.answerable ? 'success' : 'refusal'))
+      // A success message carries its set's id, so clicking it opens that set.
+      const setId = response.answerable ? response.cards[0].message_id : undefined
+      say('assistant', response.message, response.kind || (response.answerable ? 'success' : 'refusal'), setId)
       if (response.answerable) {
         setCards((previous) => [...previous, ...response.cards])
+        setActiveSet(setId || 'all')
         setFocusId(response.cards[0].id)
         setTab('deck')
       }
@@ -207,10 +214,55 @@ export default function App() {
     }
   }
 
+  // Removed cards are hidden, and the backend keeps them so they aren't generated again.
+  const handleRemoveCard = async (id) => {
+    const index = cards.findIndex((item) => item.id === id)
+    if (index < 0) return
+    const card = cards[index]
+    setCards((items) => items.filter((item) => item.id !== id))
+    setRemoved({ card, index })
+    try {
+      await removeCard(id)
+      refreshConversations().catch(() => {})
+    } catch (error) {
+      setCards((items) => [...items.slice(0, index), card, ...items.slice(index)])
+      setRemoved(null)
+      say('assistant', error.message, 'error')
+    }
+  }
+
+  const handleUndoRemove = async () => {
+    if (!removed) return
+    const { card, index } = removed
+    setRemoved(null)
+    try {
+      await updateCard(card.id, card.status === 'done' ? 'done' : 'unread')
+      setCards((items) => [...items.slice(0, index), card, ...items.slice(index)])
+      refreshConversations().catch(() => {})
+    } catch (error) {
+      say('assistant', error.message, 'error')
+    }
+  }
+
+  const handleDeleteConversation = async (id) => {
+    const conversation = conversations.find((item) => item.id === id)
+    const name = conversation ? `“${conversation.title}”` : 'this chat'
+    if (!window.confirm(`Delete ${name} with its messages and flashcards? Your files stay in the library.`)) return
+    await deleteConversation(id)
+    let list = await refreshConversations()
+    if (!list.length) {
+      list = [await createConversation()]
+      setConversations(list)
+    }
+    if (activeRef.current === id) await openConversation(list[0].id)
+  }
+
   const clearCards = async () => {
     try {
       await clearConversationCards(activeId)
       setCards([])
+      setRemoved(null)
+      setActiveSet('all')
       await refreshConversations()
     } catch (error) {
       say('assistant', error.message, 'error')
@@ -239,6 +291,7 @@ export default function App() {
           activeId={activeId}
           onSelectConversation={(id) => openConversation(id).catch((e) => say('assistant', e.message, 'error'))}
           onNewConversation={() => handleNewConversation().catch((e) => say('assistant', e.message, 'error'))}
+          onDeleteConversation={(id) => handleDeleteConversation(id).catch((e) => say('assistant', e.message, 'error'))}
           files={files}
           attachedIds={attachedIds}
           onToggleFile={handleToggleFile}
@@ -255,10 +308,21 @@ export default function App() {
         <FlashcardDeck
           cards={cards}
           focusId={focusId}
+          activeSet={activeSet}
+          onSelectSet={setActiveSet}
           onToggleDone={toggleDone}
+          onRemove={handleRemoveCard}
+          removed={removed}
+          onUndoRemove={handleUndoRemove}
           onClear={clearCards}
         />
-        <ChatPanel messages={messages} loading={pendingIds.includes(activeId)} onAsk={handleAsk} />
+        <ChatPanel
+          messages={messages}
+          loading={pendingIds.includes(activeId)}
+          onAsk={handleAsk}
+          setIds={new Set(cards.map((card) => card.message_id))}
+          onShowSet={(id) => { setActiveSet(id); setTab('deck') }}
+        />
       </main>
     </div>
   )

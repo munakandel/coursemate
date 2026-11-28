@@ -12,7 +12,7 @@ const fileKind = (file) => {
 }
 
 export default function FilesPanel({
-  conversations, activeId, onSelectConversation, onNewConversation,
+  conversations, activeId, onSelectConversation, onNewConversation, onDeleteConversation,
   files, attachedIds, onToggleFile, onUpload, onDelete, onAddWebpage,
   googleStatus, driveFiles, driveLoading, onGoogleConnect, onBrowseDrive, onDriveImport,
 }) {
@@ -38,14 +38,23 @@ export default function FilesPanel({
       </div>
       <div className="conversation-list">
         {conversations.map((conversation) => (
-          <button
-            key={conversation.id}
-            className={`conversation-item ${activeId === conversation.id ? 'active' : ''}`}
-            onClick={() => onSelectConversation(conversation.id)}
-          >
-            <span>{conversation.title}</span>
-            <small>{conversation.message_count || 0} messages · {conversation.card_count || 0} cards</small>
-          </button>
+          <div className="conversation-row" key={conversation.id}>
+            <button
+              className={`conversation-item ${activeId === conversation.id ? 'active' : ''}`}
+              onClick={() => onSelectConversation(conversation.id)}
+            >
+              <span>{conversation.title}</span>
+              <small>{conversation.message_count || 0} messages · {conversation.card_count || 0} cards</small>
+            </button>
+            <button
+              className="conversation-delete"
+              onClick={() => onDeleteConversation(conversation.id)}
+              title="Delete this chat"
+              aria-label={`Delete chat ${conversation.title}`}
+            >
+              ×
+            </button>
+          </div>
         ))}
       </div>
 

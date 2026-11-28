@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 
-export default function ChatPanel({ messages, loading, onAsk }) {
+export default function ChatPanel({ messages, loading, onAsk, setIds, onShowSet }) {
   const [text, setText] = useState('')
   const endRef = useRef(null)
 
@@ -26,11 +26,19 @@ export default function ChatPanel({ messages, loading, onAsk }) {
         {messages.length === 0 && (
           <p className="empty">Ask anything about your uploaded files. Answers appear as flashcards.</p>
         )}
-        {messages.map((m) => (
-          <div key={m.id} className={`msg ${m.role} ${m.kind || ''}`}>
-            {m.text}
-          </div>
-        ))}
+        {messages.map((m) => {
+          const opensSet = m.kind === 'success' && setIds?.has(m.id)
+          return (
+            <div
+              key={m.id}
+              className={`msg ${m.role} ${m.kind || ''} ${opensSet ? 'clickable' : ''}`}
+              onClick={opensSet ? () => onShowSet(m.id) : undefined}
+              title={opensSet ? 'Show these flashcards' : undefined}
+            >
+              {m.text}
+            </div>
+          )
+        })}
         {loading && <div className="msg bot typing"><span /><span /><span /></div>}
         <div ref={endRef} />
       </div>

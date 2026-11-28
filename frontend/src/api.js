@@ -99,6 +99,16 @@ export async function updateCard(id, status) {
   return request(`/flashcards/${id}`, json('PATCH', { status }))
 }
 
+export async function removeCard(id) {
+  if (USE_MOCK) return { id, status: 'removed' }
+  return request(`/flashcards/${id}`, { method: 'DELETE' })
+}
+
+export async function deleteConversation(id) {
+  if (USE_MOCK) return { deleted: id }
+  return request(`/conversations/${id}`, { method: 'DELETE' })
+}
+
 export async function clearConversationCards(conversationId) {
   if (USE_MOCK) return { deleted: 0 }
   return request(`/conversations/${conversationId}/flashcards`, { method: 'DELETE' })
