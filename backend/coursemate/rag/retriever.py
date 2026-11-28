@@ -7,6 +7,7 @@ Try retrieval from the command line after uploading files:
 import math
 import re
 import sys
+import threading
 from collections import Counter
 
 import chromadb
@@ -16,17 +17,19 @@ from coursemate import config
 
 _model = None
 _collection = None
+_init_lock = threading.Lock()   # two uploads at once must not open the model/DB twice
 _lexical_cache = {}   # file_id -> [(chunk_id, doc, meta, Counter(tokens), length)]
 
 
 def get_model():
     global _model
-    if _model is None:
-        try:                        # normal case: no network call on every start
-            _model = SentenceTransformer(config.EMBED_MODEL, local_files_only=True)
-        except Exception:           # first run on this machine: download it once
-            print(f"Downloading embedding model {config.EMBED_MODEL} (first run only)...")
-            _model = SentenceTransformer(config.EMBED_MODEL)
+    with _init_lock:
+        if _model is None:
+            try:                        # normal case: no network call on every start
+                _model = SentenceTransformer(config.EMBED_MODEL, local_files_only=True)
+            except Exception:           # first run on this machine: download it once
+                print(f"Downloading embedding model {config.EMBED_MODEL} (first run only)...")
+                _model = SentenceTransformer(config.EMBED_MODEL)
     return _model
 
 
@@ -51,10 +54,11 @@ def collection_name():
 
 def get_collection():
     global _collection
-    if _collection is None:
-        client = chromadb.PersistentClient(path=str(config.CHROMA_DIR))
-        _collection = client.get_or_create_collection(
-            collection_name(), metadata={"hnsw:space": "cosine", "embed_model": config.EMBED_MODEL})
+    with _init_lock:
+        if _collection is None:
+            client = chromadb.PersistentClient(path=str(config.CHROMA_DIR))
+            _collection = client.get_or_create_collection(
+                collection_name(), metadata={"hnsw:space": "cosine", "embed_model": config.EMBED_MODEL})
     return _collection
 
 

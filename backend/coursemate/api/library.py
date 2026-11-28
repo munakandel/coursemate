@@ -1,6 +1,10 @@
 """The library of sources: uploads, pasted webpages and Google Drive files."""
 from fastapi import APIRouter, File, Form, UploadFile
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
+
+from coursemate import config
+from coursemate.errors import NotFound
 
 from coursemate.integrations import google_drive
 from coursemate.services import sources
@@ -23,6 +27,24 @@ class DriveImport(BaseModel):
 @router.get("/files")
 def list_files():
     return {"files": db.list_files()}
+
+
+@router.get("/files/{file_id}/content")
+def file_content(file_id: str):
+    """The stored PDF/PPTX itself, so a card's source can open it. PDFs open in the
+    browser (add #page=N to jump to a page); PPTX files are downloaded."""
+    file = db.get_file(file_id)
+    stored = next((p for p in config.UPLOAD_DIR.glob(f"{file_id}_*")
+                   if p.suffix.lower() in (".pdf", ".pptx")), None) if file else None
+    if not stored:
+        raise NotFound("File not found")
+    is_pdf = stored.suffix.lower() == ".pdf"
+    name = file["filename"] if file["filename"].lower().endswith(stored.suffix.lower()) else stored.name
+    return FileResponse(
+        stored, filename=name,
+        media_type="application/pdf" if is_pdf else
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        content_disposition_type="inline" if is_pdf else "attachment")
 
 
 @router.post("/upload")

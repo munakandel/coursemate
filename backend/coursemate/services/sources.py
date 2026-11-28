@@ -5,6 +5,7 @@ If no text can be extracted, nothing is left behind.
 """
 import json
 import re
+import threading
 import uuid
 from pathlib import Path
 
@@ -14,6 +15,9 @@ from coursemate.integrations import google_drive
 from coursemate.rag import retriever, webpage
 from coursemate.services import reindex
 from coursemate.storage import database as db
+
+# Duplicate check + insert happen together, so two copies arriving at once can't both get in.
+_add_lock = threading.Lock()
 
 
 def safe_filename(name):
@@ -39,7 +43,17 @@ def ingest_file(conversation_id, name, write, origin="upload", external_id=None,
     except UserError:                       # e.g. the size limit: keep its message
         saved.unlink(missing_ok=True)
         raise
-    db.add_file(entry)
+    entry["content_hash"] = db.file_hash(saved)
+    with _add_lock:
+        same = db.find_file_by_hash(entry["content_hash"])
+        if not same:
+            db.add_file(entry)
+    if same:                                # the library already has these exact bytes
+        saved.unlink(missing_ok=True)
+        if same["file_id"] in db.conversation_file_ids(conversation_id):
+            raise UserError(f"{same['filename']} is already in this conversation.", status=409)
+        db.attach_file(conversation_id, same["file_id"])
+        return {**same, "already_in_library": True}
     try:
         chunks = reindex.index_file(entry)
     except Exception as exc:

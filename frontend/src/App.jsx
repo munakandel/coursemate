@@ -6,13 +6,15 @@ import ModelPicker from './components/ModelPicker'
 import useChats from './hooks/useChats'
 import useDeck from './hooks/useDeck'
 import useLibrary from './hooks/useLibrary'
+import useToasts from './hooks/useToasts'
 import './App.css'
 
 const TABS = { files: 'Library', deck: 'Flashcards', chat: 'Chat' }   // one panel at a time on phones
 
 export default function App() {
   const chats = useChats()
-  const library = useLibrary(chats)
+  const toasts = useToasts()
+  const library = useLibrary(chats, toasts.show)
   const deck = useDeck(chats)
   const [tab, setTab] = useState('deck')
   const [libraryOpen, setLibraryOpen] = useState(false)   // the drawer at mid widths
@@ -65,11 +67,12 @@ export default function App() {
           onCloseDrawer={() => setLibraryOpen(false)}
           onDeleteConversation={guard(chats.remove)}
           files={library.files}
+          filesLoading={library.loading}
           attachedIds={library.attachedIds}
           opening={chats.opening}
           onToggleFile={library.toggle}
           onUpload={library.upload}
-          onDelete={library.remove}
+          onDelete={async (file) => { if (await library.remove(file)) deck.unlinkFile(file.file_id) }}
           onAddWebpage={library.addLink}
           googleStatus={library.googleStatus}
           onDrivePick={guard(library.pickFromDrive)}
@@ -95,6 +98,15 @@ export default function App() {
           onShowSet={showSet}
         />
       </main>
+
+      <div className="toasts" aria-live="polite">
+        {toasts.toasts.map((toast) => (
+          <div key={toast.id} className={`toast ${toast.kind}`} role={toast.kind === 'error' ? 'alert' : 'status'}>
+            <span>{toast.text}</span>
+            <button onClick={() => toasts.close(toast.id)} aria-label="Close">×</button>
+          </div>
+        ))}
+      </div>
     </div>
   )
 }

@@ -18,6 +18,9 @@ const json = (method, body) => ({
 })
 const del = { method: 'DELETE' }
 
+// The backend links uploaded files as "/files/…"; other links (webpages) are full URLs.
+export const fileLink = (url) => (url && url.startsWith('/') ? BASE + url : url)
+
 // Library
 export const getFiles = () => request('/files')
 export const deleteFile = (fileId) => request(`/files/${fileId}`, del)

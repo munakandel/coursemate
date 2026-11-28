@@ -1,4 +1,5 @@
 """Small SQLite persistence layer for CourseMate's local, single-user app."""
+import hashlib
 import json
 import sqlite3
 import uuid
@@ -42,6 +43,7 @@ SCHEMA = """
         chunks INTEGER NOT NULL DEFAULT 0,
         origin TEXT NOT NULL DEFAULT 'upload',      -- upload | google_drive | web
         external_id TEXT,                           -- Drive file id or webpage URL
+        content_hash TEXT,                          -- SHA-256 of the stored bytes (duplicates)
         created_at TEXT NOT NULL
     );
     CREATE TABLE conversation_files (
@@ -105,12 +107,36 @@ def _add_card_labels(con):
         WHERE label IS NULL""")
 
 
+def file_hash(path):
+    """SHA-256 of a file's bytes: identical files give the same hash, even when renamed."""
+    digest = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for block in iter(lambda: fh.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _add_file_hashes(con):
+    """v3: files remember a hash of their bytes, so the same file is not indexed twice.
+
+    Files already in the library get theirs from the stored copy in data/uploads.
+    """
+    if "content_hash" not in _columns(con, "files"):
+        con.execute("ALTER TABLE files ADD COLUMN content_hash TEXT")
+    for row in con.execute("SELECT file_id FROM files WHERE content_hash IS NULL").fetchall():
+        stored = next(config.UPLOAD_DIR.glob(f"{row['file_id']}_*"), None)
+        if stored:
+            con.execute("UPDATE files SET content_hash = ? WHERE file_id = ?",
+                        (file_hash(stored), row["file_id"]))
+
+
 # Append-only. Each step upgrades a database from version i to i + 1; the version is
 # stored in SQLite's PRAGMA user_version. To change the schema: edit SCHEMA (for new
 # databases) AND append a step here (for existing ones). Steps must be idempotent.
 MIGRATIONS = [
     _drop_web_enabled,
     _add_card_labels,
+    _add_file_hashes,
 ]
 
 
@@ -230,11 +256,11 @@ def touch_conversation(conversation_id):
 def add_file(entry):
     with connect() as con:
         con.execute("""INSERT INTO files
-            (file_id, filename, status, chunks, origin, external_id, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            (file_id, filename, status, chunks, origin, external_id, content_hash, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
             (entry["file_id"], entry["filename"], entry.get("status", "indexing"),
              entry.get("chunks", 0), entry.get("origin", "upload"),
-             entry.get("external_id"), now()))
+             entry.get("external_id"), entry.get("content_hash"), now()))
 
 
 def update_file(entry):
@@ -255,9 +281,20 @@ def get_file(file_id):
     return dict(row) if row else None
 
 
+def find_file_by_hash(content_hash):
+    """A library file with exactly these bytes (indexing or ready), or None."""
+    with connect() as con:
+        row = con.execute("SELECT * FROM files WHERE content_hash = ? AND status IN ('ready', 'indexing') "
+                          "ORDER BY created_at LIMIT 1", (content_hash,)).fetchone()
+    return dict(row) if row else None
+
+
 def delete_file(file_id):
     with connect() as con:
         con.execute("DELETE FROM files WHERE file_id = ?", (file_id,))
+        # Cards made from this file stay, but their link to it no longer works.
+        con.execute("UPDATE flashcards SET source_url = NULL, source = source || ' · file deleted' "
+                    "WHERE source_url LIKE ?", (f"/files/{file_id}/content%",))
 
 
 def attach_file(conversation_id, file_id):
