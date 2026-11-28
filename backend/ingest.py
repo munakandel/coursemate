@@ -58,7 +58,19 @@ def extract_pptx(path):
 
 
 # ---------------------------------------------------------------- cleaning
+# PDFs typeset maths with look-alike code points: "A∗search" uses U+2217, not "*".
+# Map them to what a student would type so keyword and embedding search both match.
+_LOOKALIKES = str.maketrans({
+    "∗": "*", "⁎": "*",        # asterisk operator, low asterisk
+    "′": "'", "’": "'", "‘": "'",
+    "“": '"', "”": '"',
+    "−": "-", "‐": "-", "‑": "-",
+})
+
+
 def clean_text(text):
+    text = text.translate(_LOOKALIKES)
+    text = re.sub(r"(\w\*)(?=[A-Za-z])", r"\1 ", text)   # "A*search" -> "A* search"
     text = text.replace("­", "")                 # soft hyphens
     text = re.sub(r"-\n(\w)", r"\1", text)            # re-join words split across lines
     text = re.sub(r"[ \t]+", " ", text)
