@@ -61,11 +61,18 @@ export default function App() {
     })
   }
 
+  // A card belongs to a file if it has that file's id. Older cards (made before
+  // cards had a file_id) are matched by the file name at the start of their source.
+  const isFromFile = (card, file) =>
+    card.file_id ? card.file_id === file.file_id : (card.source || '').startsWith(file.filename + ',')
+
   const handleDelete = async (file) => {
     if (!window.confirm(`Delete ${file.filename}?`)) return
     try {
       await deleteFile(file.file_id)
       setFiles((f) => f.filter((x) => x.file_id !== file.file_id))
+      // Keep the flashcards, but mark them so their source is no longer a link.
+      setCards((prev) => prev.map((c) => (isFromFile(c, file) ? { ...c, sourceDeleted: true } : c)))
     } catch (e) {
       say('bot', e.message, 'error')
     }

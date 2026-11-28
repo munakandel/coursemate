@@ -309,6 +309,11 @@ a.card-source:hover {
   text-decoration: underline;
 }
 
+.source-deleted {
+  color: var(--muted);
+  font-style: italic;
+}
+
 .cross-btn {
   position: absolute;
   top: 14px;

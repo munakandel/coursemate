@@ -27,7 +27,7 @@ async function request(path, options = {}) {
 
 // Link that opens a card's source file. PDFs jump to the page, e.g. "...#page=21".
 export function sourceUrl(card) {
-  if (!card.file_id || USE_MOCK) return null
+  if (!card.file_id || card.sourceDeleted || USE_MOCK) return null
   const page = /page (\d+)/.exec(card.source || '')
   return `${BASE}/files/${card.file_id}/content` + (page ? `#page=${page[1]}` : '')
 }

@@ -91,8 +91,12 @@ export default function FlashcardDeck({ cards, focusId, onToggleDone, onClear })
                       📄 {card.source} ↗
                     </a>
                   ) : (
-                    <span className="card-source">📄 {card.source}</span>
-                  )}                  {card.status === 'done' && <span className="done-stamp">Read</span>}
+                    <span className="card-source">
+                      📄 {card.source}
+                      {card.sourceDeleted && <span className="source-deleted"> · file deleted</span>}
+                    </span>
+                  )}
+                  {card.status === 'done' && <span className="done-stamp">Read</span>}
                 </article>
               </SwiperSlide>
             ))}
