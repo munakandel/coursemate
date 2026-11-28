@@ -4,7 +4,7 @@ from typing import Optional
 from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
-from coursemate.errors import UserError
+from coursemate.errors import NotFound, UserError
 from coursemate.services import pipeline
 from coursemate.storage import database as db
 
@@ -67,6 +67,26 @@ def set_files(conversation_id: str, body: ConversationFiles):
     if any(file_id not in existing for file_id in body.file_ids):
         raise UserError("One or more files do not exist")
     db.set_conversation_files(conversation_id, body.file_ids)
+    return {"attached_file_ids": db.conversation_file_ids(conversation_id)}
+
+
+# One file at a time: two quick clicks on different files can't overwrite each other,
+# as two whole-list PUTs arriving out of order would.
+@router.put("/conversations/{conversation_id}/files/{file_id}")
+def attach_file(conversation_id: str, file_id: str):
+    db.require_conversation(conversation_id)
+    if not db.get_file(file_id):
+        raise NotFound("That file does not exist")
+    db.attach_file(conversation_id, file_id)
+    db.touch_conversation(conversation_id)
+    return {"attached_file_ids": db.conversation_file_ids(conversation_id)}
+
+
+@router.delete("/conversations/{conversation_id}/files/{file_id}")
+def detach_file(conversation_id: str, file_id: str):
+    db.require_conversation(conversation_id)
+    db.detach_file(conversation_id, file_id)
+    db.touch_conversation(conversation_id)
     return {"attached_file_ids": db.conversation_file_ids(conversation_id)}
 
 

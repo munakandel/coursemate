@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 const STATUS_LABEL = {
   indexing: 'Indexing…', ready: 'Ready', error: 'Error', uploading: 'Uploading…', fetching: 'Fetching…',
@@ -13,10 +13,13 @@ const fileKind = (file) => {
 
 export default function FilesPanel({
   conversations, activeId, onSelectConversation, onNewConversation, onDeleteConversation,
-  files, attachedIds, onToggleFile, onUpload, onDelete, onAddWebpage,
-  googleStatus, onDrivePick,
+  files, attachedIds, opening, onToggleFile, onUpload, onDelete, onAddWebpage,
+  googleStatus, onDrivePick, drawerOpen, onCloseDrawer,
 }) {
   const inputRef = useRef(null)
+  const closeRef = useRef(null)
+  // Opened as a drawer: move focus into it, so keyboard users land in the library.
+  useEffect(() => { if (drawerOpen) closeRef.current?.focus() }, [drawerOpen])
   const [dragging, setDragging] = useState(false)
   const [pageUrl, setPageUrl] = useState('')
   const handleFiles = (list) => Array.from(list).forEach(onUpload)
@@ -29,7 +32,8 @@ export default function FilesPanel({
   }
 
   return (
-    <section className="panel files-panel">
+    <section className={`panel files-panel ${drawerOpen ? 'open' : ''}`} aria-label="Library">
+      <button ref={closeRef} className="drawer-close" onClick={onCloseDrawer} aria-label="Close library">×</button>
       <div className="section-heading">
         <h2>Conversations</h2>
         <button className="small-btn" onClick={onNewConversation}>+ New</button>
@@ -120,7 +124,7 @@ export default function FilesPanel({
                 type="checkbox"
                 aria-label={`Use ${file.filename} in this conversation`}
                 checked={attachedIds.includes(file.file_id)}
-                disabled={file.status !== 'ready'}
+                disabled={file.status !== 'ready' || opening}
                 onChange={() => onToggleFile(file.file_id)}
               />
               <span className={`file-type ${fileKind(file).toLowerCase()}`}>{fileKind(file)}</span>

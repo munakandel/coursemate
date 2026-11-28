@@ -266,6 +266,12 @@ def attach_file(conversation_id, file_id):
                     "VALUES (?, ?)", (conversation_id, file_id))
 
 
+def detach_file(conversation_id, file_id):
+    with connect() as con:
+        con.execute("DELETE FROM conversation_files WHERE conversation_id = ? AND file_id = ?",
+                    (conversation_id, file_id))
+
+
 def set_conversation_files(conversation_id, file_ids):
     with connect() as con:
         con.execute("DELETE FROM conversation_files WHERE conversation_id = ?", (conversation_id,))

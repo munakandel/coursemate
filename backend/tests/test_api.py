@@ -375,3 +375,14 @@ def test_a_failed_card_write_leaves_no_success_message(client, conversation):
     detail = client.get(f"/conversations/{conversation}").json()
     assert not [m for m in detail["messages"] if m["kind"] == "success"]
     assert detail["cards"] == []
+
+
+def test_files_attach_and_detach_one_at_a_time(client, conversation, lecture):
+    fid = lecture["file_id"]
+    url = f"/conversations/{conversation}/files/{fid}"
+    assert client.delete(url).json()["attached_file_ids"] == []
+    assert client.delete(url).status_code == 200                  # detaching twice is harmless
+    assert client.put(url).json()["attached_file_ids"] == [fid]
+    assert client.put(url).json()["attached_file_ids"] == [fid]   # so is attaching twice
+    assert client.put(f"/conversations/{conversation}/files/nope").status_code == 404
+    assert client.put(f"/conversations/missing/files/{fid}").status_code == 404
