@@ -15,6 +15,9 @@ frontend/dist/
 .DS_Store
 .vscode/
 .env
+backend/client_secret.json
 backend/data/files.json
+backend/data/coursemate.db
+backend/data/coursemate.db-*
 eval/results.csv
 *.local
