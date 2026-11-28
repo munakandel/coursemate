@@ -1,17 +1,14 @@
-// All calls to the backend live here. Formats follow docs/API_CONTRACT.md.
-//
-// Mock mode lets the UI work before the backend exists:
-//   create a file frontend/.env.local containing   VITE_USE_MOCK=true
-// and restart `npm run dev`.
+// All backend calls live here. Mock mode remains useful for visual frontend work.
 import mockAnswer from '../mock/ask_answerable.json'
 import mockRefusal from '../mock/ask_refusal.json'
 import mockFiles from '../mock/files.json'
 
 const BASE = import.meta.env.VITE_API_URL || 'http://localhost:8000'
 export const USE_MOCK = import.meta.env.VITE_USE_MOCK === 'true'
-
-const wait = (ms) => new Promise((r) => setTimeout(r, ms))
-const newId = () => 'c_' + Math.random().toString(36).slice(2, 10)
+const mockConversation = {
+  id: 'conv_mock', title: 'Mock conversation', web_enabled: false,
+  attached_file_ids: mockFiles.files.map((f) => f.file_id), messages: [], cards: [],
+}
 
 async function request(path, options = {}) {
   let res
@@ -25,18 +22,20 @@ async function request(path, options = {}) {
   return data
 }
 
+const json = (method, body) => ({
+  method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+})
+
 export async function getFiles() {
   if (USE_MOCK) return structuredClone(mockFiles)
   return request('/files')
 }
 
-export async function uploadFile(file) {
-  if (USE_MOCK) {
-    await wait(800)
-    return { file_id: 'f_' + Math.random().toString(36).slice(2, 6), filename: file.name, status: 'ready', chunks: 12 }
-  }
+export async function uploadFile(file, conversationId) {
+  if (USE_MOCK) return { file_id: 'f_mock', filename: file.name, status: 'ready', chunks: 12 }
   const form = new FormData()
   form.append('file', file)
+  form.append('conversation_id', conversationId)
   return request('/upload', { method: 'POST', body: form })
 }
 
@@ -45,16 +44,71 @@ export async function deleteFile(fileId) {
   return request(`/files/${fileId}`, { method: 'DELETE' })
 }
 
-export async function askQuestion(question) {
+export async function getConversations() {
+  if (USE_MOCK) return { conversations: [structuredClone(mockConversation)] }
+  return request('/conversations')
+}
+
+export async function createConversation() {
+  if (USE_MOCK) return structuredClone(mockConversation)
+  return request('/conversations', json('POST', { title: 'New conversation' }))
+}
+
+export async function getConversation(id) {
+  if (USE_MOCK) return structuredClone(mockConversation)
+  return request(`/conversations/${id}`)
+}
+
+export async function updateConversation(id, changes) {
+  if (USE_MOCK) return { ...mockConversation, ...changes }
+  return request(`/conversations/${id}`, json('PATCH', changes))
+}
+
+export async function setConversationFiles(id, fileIds) {
+  if (USE_MOCK) return { attached_file_ids: fileIds }
+  return request(`/conversations/${id}/files`, json('PUT', { file_ids: fileIds }))
+}
+
+export async function askQuestion(question, conversationId, allowWeb) {
   if (USE_MOCK) {
-    await wait(1000)
     const known = /a\*|search|heuristic/i.test(question)
     if (!known) return { ...mockRefusal, question }
-    return { ...mockAnswer, question, cards: mockAnswer.cards.map((c) => ({ ...c, id: newId() })) }
+    return {
+      answerable: true, question, message: 'Created mock flashcards.',
+      cards: mockAnswer.cards.map((card, i) => ({
+        id: `c_mock_${i}`, front: card.front, back: card.back,
+        source: card.source, source_url: null, status: 'unread',
+      })),
+    }
   }
-  return request('/ask', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ question }),
-  })
+  return request('/ask', json('POST', {
+    question, conversation_id: conversationId, allow_web: allowWeb,
+  }))
+}
+
+export async function updateCard(id, status) {
+  if (USE_MOCK) return { id, status }
+  return request(`/flashcards/${id}`, json('PATCH', { status }))
+}
+
+export async function clearConversationCards(conversationId) {
+  if (USE_MOCK) return { deleted: 0 }
+  return request(`/conversations/${conversationId}/flashcards`, { method: 'DELETE' })
+}
+
+export async function getGoogleStatus() {
+  if (USE_MOCK) return { configured: false, connected: false }
+  return request('/google/status')
+}
+
+export async function connectGoogle() {
+  return request('/google/connect')
+}
+
+export async function getGoogleFiles(query = '') {
+  return request(`/google/files?q=${encodeURIComponent(query)}`)
+}
+
+export async function importGoogleFile(conversationId, fileId) {
+  return request('/google/import', json('POST', { conversation_id: conversationId, file_id: fileId }))
 }

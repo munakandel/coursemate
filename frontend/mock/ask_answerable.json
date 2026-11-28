@@ -2,8 +2,8 @@
   "answerable": true,
   "question": "What is A* search?",
   "cards": [
-    {"id": "c_001", "title": "What A* does", "content": "A* is a best-first search that finds the lowest-cost path from start to goal.", "source": "Lecture3_Search.pptx, slide 12"},
-    {"id": "c_002", "title": "The A* formula", "content": "A* ranks nodes by f(n) = g(n) + h(n): cost so far plus estimated cost to the goal.", "source": "Lecture3_Search.pptx, slide 13"},
-    {"id": "c_003", "title": "Admissible heuristics", "content": "If h(n) never overestimates the true cost, A* is guaranteed to find the optimal path.", "source": "Chapter4_Heuristics.pdf, page 5"}
+    {"id": "c_001", "front": "What does A* search do?", "back": "A* is a best-first search that finds the lowest-cost path from start to goal.", "source": "Lecture3_Search.pptx, slide 12"},
+    {"id": "c_002", "front": "How does A* rank nodes?", "back": "A* uses f(n) = g(n) + h(n): cost so far plus estimated cost to the goal.", "source": "Lecture3_Search.pptx, slide 13"},
+    {"id": "c_003", "front": "When is an A* heuristic admissible?", "back": "It is admissible when it never overestimates the true remaining cost.", "source": "Chapter4_Heuristics.pdf, page 5"}
   ]
 }

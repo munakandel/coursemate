@@ -7,28 +7,23 @@ import 'swiper/css/pagination'
 
 export default function FlashcardDeck({ cards, focusId, onToggleDone, onClear }) {
   const [showDone, setShowDone] = useState(false)
+  const [revealed, setRevealed] = useState({})
   const swiperRef = useRef(null)
+  const visible = showDone ? cards : cards.filter((card) => card.status !== 'done')
+  const remaining = cards.filter((card) => card.status !== 'done').length
 
-  const visible = showDone ? cards : cards.filter((c) => c.status !== 'done')
-  const remaining = cards.filter((c) => c.status !== 'done').length
-
-  // When new cards arrive, jump to the first one.
   useEffect(() => {
     if (!focusId || !swiperRef.current) return
-    const idx = visible.findIndex((c) => c.id === focusId)
-    if (idx >= 0) swiperRef.current.slideTo(idx)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    const index = visible.findIndex((card) => card.id === focusId)
+    if (index >= 0) swiperRef.current.slideTo(index)
   }, [focusId])
 
-  const crossOff = (card) => {
-    onToggleDone(card.id)
-    // When done cards are hidden, the next card slides into this position automatically.
-  }
+  const flip = (id) => setRevealed((state) => ({ ...state, [id]: !state[id] }))
 
   return (
     <section className="panel deck-panel">
       <div className="deck-header">
-        <h2>Flashcards</h2>
+        <h2>Flashcard history</h2>
         {cards.length > 0 && (
           <span className="progress">
             {remaining === 0 ? 'All done!' : `${remaining} of ${cards.length} remaining`}
@@ -46,18 +41,15 @@ export default function FlashcardDeck({ cards, focusId, onToggleDone, onClear })
         {visible.length === 0 ? (
           <div className="deck-empty">
             {cards.length === 0 ? (
-              <>
-                <div className="ghost-card" />
-                <p>Your flashcards will appear here.</p>
-              </>
+              <><div className="ghost-card" /><p>Generated flashcards will appear here.</p></>
             ) : (
-              <p>🎉 You've finished every card. Ask another question or show done cards.</p>
+              <p>You have reviewed every card. You can show reviewed cards below.</p>
             )}
           </div>
         ) : (
           <Swiper
             modules={[Navigation, Pagination, Keyboard, A11y]}
-            onSwiper={(s) => (swiperRef.current = s)}
+            onSwiper={(swiper) => { swiperRef.current = swiper }}
             navigation
             pagination={{ type: 'fraction' }}
             keyboard={{ enabled: true }}
@@ -65,25 +57,60 @@ export default function FlashcardDeck({ cards, focusId, onToggleDone, onClear })
             slidesPerView={1}
             className="deck-swiper"
           >
-            {visible.map((card) => (
-              <SwiperSlide key={card.id}>
-                <article className={`flashcard ${card.status === 'done' ? 'done' : ''}`}>
-                  <button
-                    className="cross-btn"
-                    onClick={() => crossOff(card)}
-                    title={card.status === 'done' ? 'Mark as unread' : 'Cross off (done reading)'}
-                    aria-label={card.status === 'done' ? 'Mark as unread' : 'Cross off this card'}
+            {visible.map((card) => {
+              const isRevealed = Boolean(revealed[card.id])
+              return (
+                <SwiperSlide key={card.id}>
+                  <article
+                    className={`flashcard ${isRevealed ? 'revealed' : ''} ${card.status === 'done' ? 'done' : ''}`}
+                    onClick={() => flip(card.id)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault(); flip(card.id)
+                      }
+                    }}
+                    role="button"
+                    tabIndex={0}
+                    aria-label={isRevealed ? 'Hide answer' : 'Reveal answer'}
                   >
-                    {card.status === 'done' ? '↺' : '✕'}
-                  </button>
-                  <span className="card-question">Q: {card.question}</span>
-                  <h3 className="card-title">{card.title}</h3>
-                  <p className="card-content">{card.content}</p>
-                  <span className="card-source">📄 {card.source}</span>
-                  {card.status === 'done' && <span className="done-stamp">Read</span>}
-                </article>
-              </SwiperSlide>
-            ))}
+                    <button
+                      className="cross-btn"
+                      onClick={(event) => { event.stopPropagation(); onToggleDone(card.id) }}
+                      title={card.status === 'done' ? 'Mark for review' : 'Mark reviewed'}
+                      aria-label={card.status === 'done' ? 'Mark for review' : 'Mark reviewed'}
+                    >
+                      {card.status === 'done' ? '↺' : '✓'}
+                    </button>
+
+                    <span className="card-side">{isRevealed ? 'Answer' : 'Question'}</span>
+                    <div className="card-face">
+                      {isRevealed ? (
+                        <>
+                          <p className="card-content">{card.back}</p>
+                          {card.source_url ? (
+                            <a
+                              className="card-source"
+                              href={card.source_url}
+                              target="_blank"
+                              rel="noreferrer"
+                              onClick={(event) => event.stopPropagation()}
+                            >
+                              {card.source} ↗
+                            </a>
+                          ) : (
+                            <span className="card-source">{card.source}</span>
+                          )}
+                        </>
+                      ) : (
+                        <h3 className="card-title">{card.front}</h3>
+                      )}
+                    </div>
+                    <span className="flip-hint">{isRevealed ? 'Click to hide answer' : 'Click to reveal answer'}</span>
+                    {card.status === 'done' && <span className="done-stamp">Reviewed</span>}
+                  </article>
+                </SwiperSlide>
+              )
+            })}
           </Swiper>
         )}
       </div>
@@ -91,11 +118,11 @@ export default function FlashcardDeck({ cards, focusId, onToggleDone, onClear })
       {cards.length > 0 && (
         <div className="deck-footer">
           <label className="toggle">
-            <input type="checkbox" checked={showDone} onChange={(e) => setShowDone(e.target.checked)} />
-            Show crossed-off cards
+            <input type="checkbox" checked={showDone} onChange={(event) => setShowDone(event.target.checked)} />
+            Show reviewed cards
           </label>
-          <button className="text-btn" onClick={() => window.confirm('Remove all flashcards?') && onClear()}>
-            Clear deck
+          <button className="text-btn" onClick={() => window.confirm('Remove this conversation’s flashcards?') && onClear()}>
+            Clear history
           </button>
         </div>
       )}
