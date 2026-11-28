@@ -1,12 +1,15 @@
 """
-Stage 4: Turn retrieved chunks into flashcards with the local LLM (Ollama).
+Writing flashcards with the local LLM (Ollama): prompts, follow-up rewriting, the
+Ollama call, and topping up when the model returns too few cards. Checking the
+cards it returns is in cards.py.
 """
 import json
 import re
 
 import ollama
 
-import config
+from coursemate import config
+from coursemate.llm.cards import validate
 
 PROMPT = """You are a teaching assistant creating real question-and-answer flashcards.
 {task}
@@ -170,116 +173,6 @@ def parse_json(raw):
             return json.loads(m.group(0)) if m else None
         except json.JSONDecodeError:
             return None
-
-
-# ---------------------------------------------------------------- validation
-def _normalize(label):
-    return re.sub(r"\s+", " ", str(label)).strip().lower()
-
-
-def resolve_source(cited, hits):
-    """Map the model's citation to a retrieved hit, or None if it cites nothing we sent.
-
-    The model is asked for a block number. As a fallback an exact (case/space-
-    insensitive) source label is accepted. Substring matching is deliberately NOT
-    used: "page 1" is a substring of "page 12" and would silently mis-cite.
-    """
-    if isinstance(cited, bool):
-        return None
-    if isinstance(cited, (int, float)) and float(cited).is_integer():
-        index = int(cited)
-    else:
-        text = str(cited or "").strip()
-        m = re.fullmatch(r"\[?\s*(\d+)\s*\]?", text)
-        if m:
-            index = int(m.group(1))
-        else:
-            wanted = _normalize(text)
-            return next((h for h in hits if _normalize(h["source"]) == wanted), None)
-    return hits[index - 1] if 1 <= index <= len(hits) else None
-
-
-def trim_answer(text, max_words=config.MAX_CARD_WORDS):
-    """Shorten to max_words, ending at a sentence boundary when one is close enough."""
-    words = str(text).split()
-    if len(words) <= max_words:
-        return " ".join(words)
-    cut = " ".join(words[:max_words])
-    end = max(cut.rfind(". "), cut.rfind("! "), cut.rfind("? "),
-              len(cut) - 1 if cut[-1:] in ".!?" else -1)
-    if end >= len(cut) * 0.4:                   # keep at least ~40% of the allowed text
-        return cut[:end + 1]
-    return cut.rstrip(",;:") + "…"
-
-
-_BARE_ANSWER = re.compile(r"^\W*(?:yes|no|true|false|correct|incorrect|\S+)\W*$", re.I)
-_CARD_STOPWORDS = {"what", "is", "a", "an", "the", "of", "in", "to", "and", "does", "do", "how",
-                   "which", "why", "are", "for", "on", "by", "with", "it", "its", "be", "can"}
-
-
-def card_key(front):
-    """Content words of a card question, used to spot repeats and rephrasings."""
-    return frozenset(w for w in re.findall(r"[a-z0-9*]+", str(front).lower())
-                     if w not in _CARD_STOPWORDS)
-
-
-def is_repeat(text, others, threshold=0.75):
-    key = text if isinstance(text, frozenset) else card_key(text)
-    for other in others:
-        other_key = other if isinstance(other, frozenset) else card_key(other)
-        union = key | other_key
-        if union and len(key & other_key) / len(union) >= threshold:
-            return True
-    return False
-
-
-def validate(data, hits, require_file_coverage=False, limit=None, avoid=()):
-    """Keep only well-formed, new cards whose citation points at a retrieved block."""
-    limit = limit or config.MAX_CARDS
-    # `avoid`: existing/removed cards, as {"front", "back"} dicts or bare question strings.
-    avoid_keys = [card_key(a["front"] if isinstance(a, dict) else a) for a in avoid]
-    back_keys = [k for k in (card_key(a.get("back", "")) for a in avoid if isinstance(a, dict))
-                 if len(k) >= 4]
-    if not isinstance(data, dict):
-        return None
-    if data.get("answerable") is False:
-        return {"answerable": False}
-    raw_cards = data.get("cards")
-    if not isinstance(raw_cards, list):
-        return None
-    cards = []
-    seen_fronts = set()
-    seen_backs = set(back_keys)
-    for c in raw_cards:
-        if not isinstance(c, dict) or not c.get("front") or not c.get("back"):
-            continue
-        if _BARE_ANSWER.match(str(c["back"])):       # "No" / "Yes" / one word: teaches nothing
-            continue                                 # ("Security analytics" is a fine answer)
-        hit = resolve_source(c.get("source"), hits)
-        if hit is None:                              # invented or out-of-range citation
-            continue
-        front = str(c["front"]).strip()
-        back_key = card_key(c["back"])
-        if (is_repeat(front, seen_fronts) or is_repeat(front, avoid_keys)
-                or (len(back_key) >= 4 and is_repeat(back_key, seen_backs))):
-            continue                       # duplicate, rephrasing (same answer), or removed card
-        if back_key and back_key <= card_key(front):
-            continue                       # the "answer" only repeats the question
-        seen_fronts.add(card_key(front))
-        seen_backs.add(back_key)
-        cards.append({"front": front, "back": trim_answer(c["back"]),
-                      "source": hit["source"], "source_url": hit.get("source_url"),
-                      "file_id": hit.get("file_id")})
-    if not cards:
-        return None
-    required_file_ids = {h.get("file_id") for h in hits if h.get("file_id")}
-    covered_file_ids = {card["file_id"] for card in cards}
-    if (require_file_coverage and len(required_file_ids) <= limit
-            and not required_file_ids.issubset(covered_file_ids)):
-        return None
-    for card in cards:
-        card.pop("file_id")
-    return {"answerable": True, "cards": cards[:limit]}
 
 
 def generate_cards(question, hits, history=None, mode="question", count=None, avoid=(),

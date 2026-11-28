@@ -2,16 +2,16 @@
 Rebuild the vector index from the files already in backend/data/uploads.
 
 Run this after changing chunking or cleaning in ingest.py:
-    python reindex.py
+    python -m coursemate.services.reindex   (from backend/)
 Flashcards, conversations and file attachments are kept; only chunks are rebuilt.
 
 Switching the embedding model (config.EMBED_MODEL) needs no manual step: the new model
 gets its own index, and main.py calls index_missing() on start to fill it.
 """
-import config
-import database as db
-import ingest
-import retriever
+from coursemate import config
+from coursemate.storage import database as db
+from coursemate.rag import ingest
+from coursemate.rag import retriever
 
 
 def index_file(entry):

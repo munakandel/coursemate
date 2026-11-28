@@ -4,8 +4,8 @@ import sqlite3
 
 import pytest
 
-import config
-import database as db
+from coursemate import config
+from coursemate.storage import database as db
 from conftest import LECTURE, make_pdf
 
 def test_upload_indexes_and_attaches_the_file(client, conversation, lecture):
@@ -35,14 +35,14 @@ def test_unsupported_and_oversized_uploads_are_rejected(client, conversation, mo
 
 
 def test_safe_filename():
-    import main
-    assert main.safe_filename(r"..\..\evil.pdf") == "evil.pdf"
-    assert main.safe_filename("a:b?.pdf") == "a_b_.pdf"
-    assert main.safe_filename("") == "untitled"
+    from coursemate.services.sources import safe_filename
+    assert safe_filename(r"..\..\evil.pdf") == "evil.pdf"
+    assert safe_filename("a:b?.pdf") == "a_b_.pdf"
+    assert safe_filename("") == "untitled"
 
 
 def test_ask_cites_the_retrieved_page(client, conversation, lecture, monkeypatch):
-    import generator
+    from coursemate.llm import generator
 
     def fake_chat(prompt, **options):
         assert "[1] (from Search.pdf, page" in prompt
@@ -57,7 +57,7 @@ def test_ask_cites_the_retrieved_page(client, conversation, lecture, monkeypatch
 
 def test_ask_refuses_off_topic_questions_without_calling_the_model(client, conversation, lecture,
                                                                    monkeypatch):
-    import generator
+    from coursemate.llm import generator
     monkeypatch.setattr(generator, "_chat", lambda *a, **k: pytest.fail("model should not run"))
     data = client.post("/ask", json={"question": "How do I bake sourdough bread?",
                                      "conversation_id": conversation}).json()
@@ -77,7 +77,7 @@ def answer_for(front):
 
 
 def test_requested_count_is_met_by_topping_up(client, conversation, lecture, monkeypatch):
-    import generator
+    from coursemate.llm import generator
     prompts = []
     replies = iter([cards_json("What does A* use?", "What is f(p)?"),      # model stops at 2
                     cards_json("What does h(p) estimate?", "What does A* use?"),  # 1 new, 1 repeat
@@ -99,7 +99,7 @@ def test_requested_count_is_met_by_topping_up(client, conversation, lecture, mon
 
 
 def test_new_topic_does_not_carry_earlier_questions(client, conversation, lecture, monkeypatch):
-    import generator
+    from coursemate.llm import generator
     prompts = []
 
     def fake_chat(prompt, **options):
@@ -113,7 +113,7 @@ def test_new_topic_does_not_carry_earlier_questions(client, conversation, lectur
 
 
 def test_more_continues_the_previous_topic(client, conversation, lecture, monkeypatch):
-    import generator
+    from coursemate.llm import generator
     prompts = []
 
     def fake_chat(prompt, **options):
@@ -131,7 +131,7 @@ def test_more_continues_the_previous_topic(client, conversation, lecture, monkey
 
 
 def test_help_is_answered_without_searching(client, conversation, lecture, monkeypatch):
-    import generator
+    from coursemate.llm import generator
     monkeypatch.setattr(generator, "_chat", lambda *a, **k: pytest.fail("model should not run"))
     data = client.post("/ask", json={"question": "what can you do?",
                                      "conversation_id": conversation}).json()
@@ -140,7 +140,7 @@ def test_help_is_answered_without_searching(client, conversation, lecture, monke
 
 def test_ask_returns_503_and_records_it_when_ollama_is_down(client, conversation, lecture,
                                                             monkeypatch):
-    import generator
+    from coursemate.llm import generator
 
     def down(*_args, **_kwargs):
         raise generator.GenerationError("connection refused")
@@ -153,7 +153,7 @@ def test_ask_returns_503_and_records_it_when_ollama_is_down(client, conversation
 
 
 def test_add_webpage_indexes_sections_with_links(client, conversation, monkeypatch):
-    import webpage
+    from coursemate.rag import webpage
     html = ("<html><head><title>Heuristics</title></head><body><main><h2>Admissible heuristics</h2>"
             "<p>" + "An admissible heuristic never overestimates the true cost to reach the goal. " * 20
             + "</p></main></body></html>")
@@ -164,7 +164,7 @@ def test_add_webpage_indexes_sections_with_links(client, conversation, monkeypat
     page = response.json()
     assert (page["filename"], page["origin"], page["external_id"]) == ("Heuristics", "web", "https://x.test/h")
 
-    import retriever
+    from coursemate.rag import retriever
     hits = retriever.search("admissible heuristic overestimates", file_ids=[page["file_id"]])
     assert hits[0]["source"] == 'Heuristics, section "Admissible heuristics"'
     assert hits[0]["source_url"] == "https://x.test/h"
@@ -200,7 +200,7 @@ def test_migration_drops_the_old_web_toggle_and_keeps_data(tmp_path, monkeypatch
 
 
 def test_cards_are_grouped_into_labelled_sets(client, conversation, lecture, monkeypatch):
-    import generator
+    from coursemate.llm import generator
     monkeypatch.setattr(generator, "_chat", lambda *a, **k: cards_json("What does A* use?"))
     data = client.post("/ask", json={"question": "make 1 flashcard about A* search",
                                      "conversation_id": conversation}).json()
@@ -212,7 +212,7 @@ def test_cards_are_grouped_into_labelled_sets(client, conversation, lecture, mon
 
 def test_removed_cards_are_hidden_restorable_and_never_regenerated(client, conversation, lecture,
                                                                    monkeypatch):
-    import generator
+    from coursemate.llm import generator
     monkeypatch.setattr(generator, "_chat", lambda *a, **k: cards_json("What does A* use?"))
     card = client.post("/ask", json={"question": "make 1 flashcard about A* search",
                                      "conversation_id": conversation}).json()["cards"][0]
@@ -250,8 +250,8 @@ def test_settings_round_trip_and_drive_status(client):
 
 
 def test_switching_embedding_model_reindexes_on_start(client, lecture, monkeypatch):
-    import reindex
-    import retriever
+    from coursemate.services import reindex
+    from coursemate.rag import retriever
     # Each model has its own index, so switching starts empty...
     monkeypatch.setattr(config, "EMBED_MODEL", "all-MiniLM-L6-v2")
     monkeypatch.setattr(config, "EMBED_QUERY_PREFIX", "")
@@ -266,7 +266,7 @@ def test_switching_embedding_model_reindexes_on_start(client, lecture, monkeypat
 
 
 def test_google_status_reports_what_is_missing(client, monkeypatch, tmp_path):
-    import google_drive
+    from coursemate.integrations import google_drive
     monkeypatch.setattr(config, "google_client_file", lambda: None)
     monkeypatch.setattr(config, "GOOGLE_API_KEY", "")
     status = client.get("/google/status").json()
@@ -285,7 +285,7 @@ def test_google_status_reports_what_is_missing(client, monkeypatch, tmp_path):
 
 
 def test_google_import_downloads_the_picked_file_with_the_browser_token(client, conversation, monkeypatch):
-    import google_drive
+    from coursemate.integrations import google_drive
     seen = {}
 
     def fake_download(file_id, token):
@@ -319,7 +319,7 @@ def test_env_file_values_load_without_overriding_real_environment(tmp_path, monk
 
 def test_drive_download_exports_google_docs_and_downloads_pdfs(monkeypatch):
     import json as _json
-    import google_drive
+    from coursemate.integrations import google_drive
     calls = []
 
     def fake_get(url, token, limit=None):

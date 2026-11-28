@@ -3,15 +3,15 @@ Stage 2: Document ingestion.
 PDF/PPTX  ->  text (with page/slide numbers)  ->  clean  ->  chunks
 
 Try it on its own (no database needed):
-    python ingest.py ../sample_files/Lecture3.pptx
+    python -m coursemate.rag.ingest ../demo_files/04_Heuristic_Search_Astar.pdf   (from backend/)
 """
 import re
 import sys
 from collections import Counter
 from pathlib import Path
 
-import config
-import webpage
+from coursemate import config
+from coursemate.rag import webpage
 
 try:
     import pymupdf as fitz      # newer PyMuPDF
@@ -109,7 +109,7 @@ def vocabulary():
     global _vocabulary
     if _vocabulary is None:
         try:
-            import retriever
+            from coursemate.rag import retriever
             _vocabulary = {w for w in retriever.get_model().tokenizer.get_vocab()
                            if w.isalpha() and w.islower()}
         except Exception:                    # no model available: leave text as it is

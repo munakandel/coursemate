@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "backend"))
-import retriever  # noqa: E402
+from coursemate.rag import retriever  # noqa: E402
 
 rows = list(csv.DictReader(open(Path(__file__).parent / "test_questions.csv", encoding="utf-8")))
 scored = []

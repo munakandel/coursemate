@@ -19,9 +19,9 @@ def _load_env_file(path):
             os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
 
 
-_load_env_file(Path(__file__).resolve().parent / ".env")
+_load_env_file(Path(__file__).resolve().parent.parent / ".env")
 
-BASE_DIR = Path(__file__).resolve().parent
+BASE_DIR = Path(__file__).resolve().parent.parent   # backend/: data, .env, Google client JSON
 DATA_DIR = BASE_DIR / "data"
 UPLOAD_DIR = DATA_DIR / "uploads"                # uploaded PDF/PPTX files
 CHROMA_DIR = DATA_DIR / "chroma"                 # vector database files

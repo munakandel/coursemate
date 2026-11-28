@@ -3,24 +3,20 @@ Pasted webpages as course sources: fetch one URL the user chose and extract its 
 
 Nothing is searched on the user's behalf; only the exact page they paste is fetched.
 Standard library only. Try it on its own:
-    python webpage.py https://en.wikipedia.org/wiki/A*_search_algorithm
+    python -m coursemate.rag.webpage https://en.wikipedia.org/wiki/A*_search_algorithm
 """
 import json
 import re
-import ssl
 import sys
 from html.parser import HTMLParser
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
-import config
+from coursemate import config
+from coursemate.errors import UserError
+from coursemate.net import SSL_CONTEXT
 
-try:                                # Mozilla's CA bundle: Windows Python often can't verify
-    import certifi                  # chains browsers accept ("unable to get local issuer")
-    _SSL_CONTEXT = ssl.create_default_context(cafile=certifi.where())
-except ImportError:
-    _SSL_CONTEXT = ssl.create_default_context()
 
 WEBPAGE_SUFFIX = ".webpage.json"     # how an extracted page is stored in data/uploads
 
@@ -41,7 +37,7 @@ _VOID = {"br", "hr", "img", "input", "meta", "link", "area", "base", "col", "emb
          "source", "track", "wbr"}
 
 
-class WebpageError(RuntimeError):
+class WebpageError(UserError):
     pass
 
 
@@ -162,7 +158,7 @@ def fetch(url):
         "Accept": "text/html,application/xhtml+xml,application/pdf;q=0.9,text/plain;q=0.8",
     })
     try:
-        with urlopen(request, timeout=config.WEBPAGE_TIMEOUT, context=_SSL_CONTEXT) as response:
+        with urlopen(request, timeout=config.WEBPAGE_TIMEOUT, context=SSL_CONTEXT) as response:
             body = response.read(config.WEBPAGE_MAX_BYTES + 1)
             content_type = response.headers.get_content_type()
             charset = response.headers.get_content_charset() or "utf-8"

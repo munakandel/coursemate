@@ -2,7 +2,7 @@
 Stage 2-3: Embeddings, vector database and hybrid (vector + keyword) search.
 
 Try retrieval from the command line after uploading files:
-    python retriever.py "What is A* search?"
+    python -m coursemate.rag.retriever "What is A* search?"   (from backend/)
 """
 import math
 import re
@@ -12,7 +12,7 @@ from collections import Counter
 import chromadb
 from sentence_transformers import SentenceTransformer
 
-import config
+from coursemate import config
 
 _model = None
 _collection = None
@@ -44,7 +44,7 @@ def collection_name():
     """One collection per embedding model. Vectors from different models can have the
     same length (MiniLM and bge-small are both 384), so mixing them would not error;
     search would silently return nonsense. Switching models starts a fresh collection
-    that reindex.py (or the startup check in main.py) fills."""
+    that services/reindex.py (or the startup check in main.py) fills."""
     slug = "".join(ch if ch.isalnum() else "_" for ch in config.EMBED_MODEL.split("/")[-1].lower())
     return f"{config.COLLECTION_NAME}__{slug}"
 
@@ -65,7 +65,7 @@ def indexed_file_ids(file_ids):
 
 
 def reset_collection():
-    """Drop and recreate the chunk collection (used by reindex.py)."""
+    """Drop and recreate the chunk collection (used by services/reindex.py)."""
     global _collection
     client = chromadb.PersistentClient(path=str(config.CHROMA_DIR))
     try:
@@ -108,7 +108,7 @@ def delete_file_chunks(file_id):
 def _hit(chunk_id, doc, meta, similarity):
     return {"id": chunk_id, "text": doc, "source": meta["source"],
             "source_url": meta.get("source_url"), "file_id": meta["file_id"],
-            # Older indexes called the flag "asks_only"; reindex.py upgrades them.
+            # Older indexes called the flag "asks_only"; reindex upgrades them.
             "low_value": bool(meta.get("low_value", meta.get("asks_only", False))),
             "similarity": similarity}
 

@@ -9,8 +9,9 @@ Guidance comes from a benchmark: every model ran the same two tasks on a laptop 
 (5 cards about "AI security" from a position paper; "Is A* search optimal?" from a
 lecture). Re-run it on new hardware or new models and update CATALOG.
 """
-import config
-import database as db
+from coursemate import config
+from coursemate.errors import UserError
+from coursemate.storage import database as db
 
 SETTING = "llm_model"
 
@@ -155,12 +156,12 @@ def current(have=None):
 
 
 def select(name):
-    """Save the choice. Raises ValueError if this machine can't run the model."""
+    """Save the choice. Raises UserError if this machine can't run the model."""
     have = usable(installed())
     if have is None:
-        raise ValueError("Ollama is not running, so models can't be checked. Start it with `ollama serve`.")
+        raise UserError("Ollama is not running, so models can't be checked. Start it with `ollama serve`.")
     names = {n for key, info in have.items() for n in [key] + info["aliases"]}
     if name not in names:
-        raise ValueError(f"{name} isn't installed on this machine. Run: ollama pull {name}")
+        raise UserError(f"{name} isn't installed on this machine. Run: ollama pull {name}")
     db.set_setting(SETTING, name)
     return name

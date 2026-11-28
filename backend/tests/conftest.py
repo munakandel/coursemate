@@ -9,7 +9,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-import config  # noqa: E402
+from coursemate import config  # noqa: E402
 
 
 @pytest.fixture(scope="session")
@@ -28,7 +28,7 @@ def data_dir(tmp_path_factory):
 @pytest.fixture(scope="session")
 def client(data_dir):
     from fastapi.testclient import TestClient
-    import main
+    from coursemate import main
     return TestClient(main.app)
 
 

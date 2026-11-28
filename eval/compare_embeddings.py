@@ -17,9 +17,9 @@ import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "backend"))
-import config  # noqa: E402
-import ingest  # noqa: E402
-import retriever  # noqa: E402
+from coursemate import config  # noqa: E402
+from coursemate.rag import ingest  # noqa: E402
+from coursemate.rag import retriever  # noqa: E402
 
 QUERY_PREFIXES = {name: p["query_prefix"] for name, p in config.EMBEDDING_PROFILES.items()
                   if p["query_prefix"]}

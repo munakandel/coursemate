@@ -19,8 +19,9 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
 
-import config
-from webpage import _SSL_CONTEXT
+from coursemate import config
+from coursemate.errors import UserError
+from coursemate.net import SSL_CONTEXT
 
 SCOPE = "https://www.googleapis.com/auth/drive.file"
 DRIVE = "https://www.googleapis.com/drive/v3/files"
@@ -35,7 +36,7 @@ SUPPORTED_MIME_TYPES = {
 }
 
 
-class DriveError(RuntimeError):
+class DriveError(UserError):
     pass
 
 
@@ -70,7 +71,7 @@ def status():
 def _get(url, token, limit=None):
     request = Request(url, headers={"Authorization": f"Bearer {token}"})
     try:
-        with urlopen(request, timeout=60, context=_SSL_CONTEXT) as response:
+        with urlopen(request, timeout=60, context=SSL_CONTEXT) as response:
             data = response.read(limit + 1 if limit else -1)
     except HTTPError as exc:
         if exc.code in (401, 403):
