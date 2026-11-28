@@ -335,3 +335,10 @@ def test_drive_download_exports_google_docs_and_downloads_pdfs(monkeypatch):
     assert "alt=media" in calls[3][0] and all(token == "tok" for _, token in calls)
     with pytest.raises(google_drive.DriveError):
         google_drive.download_file("pdf1", "")
+
+
+def test_requests_must_name_their_chat(client, conversation):
+    assert client.post("/ask", json={"question": "What is A*?"}).status_code == 422
+    assert client.post("/upload", files={"file": ("a.pdf", make_pdf(LECTURE))}).status_code == 422
+    empty = client.post("/ask", json={"question": "  ", "conversation_id": conversation}).json()
+    assert empty["kind"] == "help" and empty["answerable"] is False

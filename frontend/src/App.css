@@ -26,7 +26,6 @@
 .model-row.installed .model-meta { color: var(--muted); }
 .model-best { font-size: 12px; line-height: 1.4; }
 .model-pull { font-size: 11px; background: #f1f1f1; color: #555; padding: 2px 6px; border-radius: 5px; align-self: flex-start; margin-top: 2px; }
-.mock-badge { background: var(--warn-soft); color: var(--warn); font-size: 12px; padding: 3px 10px; border-radius: 999px; font-weight: 600; }
 
 /* ---------- layout ---------- */
 .layout { flex: 1; min-height: 0; display: grid; grid-template-columns: 310px 1fr 340px; gap: 16px; }

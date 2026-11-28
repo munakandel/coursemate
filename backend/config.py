@@ -45,10 +45,10 @@ EMBEDDING_PROFILES = {
     # in-content >= 0.658, so the threshold sits in the middle of that gap.
     "BAAI/bge-small-en-v1.5": {
         "query_prefix": "Represent this sentence for searching relevant passages: ",
-        "threshold": 0.63, "topic_margin": 0.04, "max_tokens": 512},
+        "threshold": 0.63, "topic_margin": 0.04},       # reads up to 512 tokens
     # 21/22 ranked first; off-topic <= 0.325, in-content >= 0.467 (a wider gap).
     "all-MiniLM-L6-v2": {
-        "query_prefix": "", "threshold": 0.35, "topic_margin": 0.08, "max_tokens": 256},
+        "query_prefix": "", "threshold": 0.35, "topic_margin": 0.08},   # reads up to 256 tokens
 }
 EMBED_MODEL = os.getenv("COURSEMATE_EMBED_MODEL", "BAAI/bge-small-en-v1.5")
 _EMBED = EMBEDDING_PROFILES[EMBED_MODEL]
@@ -56,10 +56,9 @@ EMBED_QUERY_PREFIX = _EMBED["query_prefix"]   # instruction the model wants in f
 COLLECTION_NAME = "coursemate_chunks"         # + model suffix, see retriever.collection_name()
 
 # --- Chunking ---
-# The embedding model only reads its first EMBED_MAX_TOKENS tokens; anything past that is
-# invisible to search. 180 English words is about 230-250 tokens, so a chunk fits either
-# model (and small chunks keep citations precise).
-EMBED_MAX_TOKENS = _EMBED["max_tokens"]
+# Embedding models only read their first 256-512 tokens; anything past that is invisible
+# to search. 180 English words is about 230-250 tokens, so a chunk fits either model
+# (and small chunks keep citations precise).
 CHUNK_WORDS = 180
 CHUNK_OVERLAP = 30           # words shared between neighbouring chunks
 MIN_CHUNK_WORDS = 8          # skip near-empty slides/pages ("Thank you!")
@@ -101,6 +100,3 @@ def google_client_file():
     if explicit:
         return Path(explicit) if Path(explicit).exists() else None
     return next(iter(sorted(BASE_DIR.glob("client_secret*.json"))), None)
-
-REFUSAL_MESSAGE = ("I can't give an answer. You need to upload content "
-                   "related to this question.")

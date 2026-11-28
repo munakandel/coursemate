@@ -13,7 +13,6 @@ import config
 import database as db
 import generator
 import google_drive
-import ingest
 import retriever
 import models
 import reindex
@@ -138,32 +137,25 @@ def ingest_file(conversation_id, name, write, origin="upload", external_id=None,
     except HTTPException:                   # e.g. 413 from the size check: keep its message
         saved.unlink(missing_ok=True)
         raise
+    db.add_file(entry)
     try:
-        db.add_file(entry)
-        chunks = ingest.make_chunks(saved, display_name=name,
-                                    source_url=external_id if origin == "web" else None)
-        entry["chunks"] = retriever.add_chunks(file_id, chunks)
+        chunks = reindex.index_file(entry)
     except Exception as exc:
         print(f"Ingest failed for {name}:", repr(exc))
-        entry["chunks"] = 0
-    if not entry["chunks"]:
+        chunks = 0
+    if not chunks:
         retriever.delete_file_chunks(file_id)
         saved.unlink(missing_ok=True)
         db.delete_file(file_id)
         raise HTTPException(status_code=400,
                             detail=f"Could not read any text from {name} (is it a scanned PDF?).")
-    entry["status"] = "ready"
-    db.update_file(entry)
     db.attach_file(conversation_id, file_id)
     return db.get_file(file_id)
 
 
 @app.post("/upload")
-def upload(file: UploadFile = File(...), conversation_id: Optional[str] = Form(None)):
-    if conversation_id:
-        require_conversation(conversation_id)
-    else:
-        conversation_id = db.ensure_conversation()["id"]
+def upload(file: UploadFile = File(...), conversation_id: str = Form(...)):
+    require_conversation(conversation_id)
 
     name = safe_filename(file.filename)
     if Path(name).suffix.lower() not in config.ALLOWED_EXTENSIONS:
@@ -273,11 +265,11 @@ class CardUpdate(BaseModel):
     status: str
 
 
-@app.get("/flashcards")
-def flashcards(conversation_id: Optional[str] = None):
-    if conversation_id:
-        require_conversation(conversation_id)
-    return {"cards": db.list_cards(conversation_id)}
+def set_card_status(card_id, status):
+    card = db.update_card_status(card_id, status)
+    if not card:
+        raise HTTPException(status_code=404, detail="Flashcard not found")
+    return card
 
 
 @app.patch("/flashcards/{card_id}")
@@ -285,20 +277,14 @@ def patch_card(card_id: str, body: CardUpdate):
     """Mark reviewed ("done"), back to "unread", or restore a removed card ("unread")."""
     if body.status not in {"unread", "done"}:
         raise HTTPException(status_code=400, detail="status must be 'unread' or 'done'")
-    card = db.update_card_status(card_id, body.status)
-    if not card:
-        raise HTTPException(status_code=404, detail="Flashcard not found")
-    return card
+    return set_card_status(card_id, body.status)
 
 
 @app.delete("/flashcards/{card_id}")
 def remove_card(card_id: str):
     """Hide a card the student doesn't want. It is kept as 'removed' so later requests in
     this chat treat it as a repeat and don't generate it again."""
-    card = db.update_card_status(card_id, "removed")
-    if not card:
-        raise HTTPException(status_code=404, detail="Flashcard not found")
-    return card
+    return set_card_status(card_id, "removed")
 
 
 @app.delete("/conversations/{conversation_id}")
@@ -316,7 +302,7 @@ def clear_flashcards(conversation_id: str):
 
 class Question(BaseModel):
     question: str
-    conversation_id: Optional[str] = None
+    conversation_id: str
 
 
 def _quote(text, limit=80):
@@ -355,12 +341,12 @@ def previous_topic(history):
 
 @app.post("/ask")
 def ask(body: Question):
-    conversation = (require_conversation(body.conversation_id) if body.conversation_id
-                    else db.ensure_conversation())
+    conversation = require_conversation(body.conversation_id)
     conversation_id = conversation["id"]
     question = body.question.strip()
     if not question:
-        return {"answerable": False, "question": question, "message": config.REFUSAL_MESSAGE,
+        return {"answerable": False, "kind": "help", "question": question,
+                "message": "Type a question or a request such as \u201cmake 5 flashcards about X\u201d.",
                 "conversation_id": conversation_id}
 
     def reply(text, kind, **extra):

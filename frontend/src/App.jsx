@@ -7,7 +7,7 @@ import { pickDriveFile } from './googlePicker'
 import {
   addWebpage, askQuestion, clearConversationCards, createConversation, deleteConversation, deleteFile,
   getConversation, getConversations, getFiles, getGoogleStatus, importGoogleFile,
-  removeCard, setConversationFiles, updateCard, uploadFile, USE_MOCK,
+  removeCard, setConversationFiles, updateCard, uploadFile,
 } from './api'
 import './App.css'
 
@@ -248,7 +248,6 @@ export default function App() {
       <header className="topbar">
         <h1>Course<span>Mate</span></h1>
         <p>Your course material, one flashcard at a time</p>
-        {USE_MOCK && <span className="mock-badge">Mock data</span>}
         <ModelPicker onError={(message) => say('assistant', message, 'error')} />
       </header>
 

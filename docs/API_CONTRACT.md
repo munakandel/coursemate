@@ -15,7 +15,7 @@ Messages and cards are stored in `backend/data/coursemate.db`.
 
 ## Files
 
-`POST /upload` accepts multipart fields `file` and `conversation_id`. PDF and PPTX are supported. The returned object contains `file_id`, `filename`, `status`, and `chunks`. If no text can be extracted the response is `400 {"detail": "..."}` and nothing is stored.
+`POST /upload` accepts multipart fields `file` and `conversation_id` (both required). PDF and PPTX are supported. The returned object contains `file_id`, `filename`, `status`, and `chunks`. If no text can be extracted the response is `400 {"detail": "..."}` and nothing is stored.
 
 `POST /webpages` with `{"url":"https://…","conversation_id":"conv_123"}` fetches one page, indexes its readable text split at headings, and attaches it to the conversation. The file record has `origin: "web"` and the page URL in `external_id`. A URL serving a PDF is indexed as a PDF. Errors (bad URL, 404, unsupported content type, over 5 MB) return `400 {"detail": "..."}`.
 
@@ -24,7 +24,7 @@ Messages and cards are stored in `backend/data/coursemate.db`.
 
 ## Ask
 
-`POST /ask`:
+`POST /ask` (`conversation_id` is required; cards are listed by `GET /conversations/{id}`):
 
 ```json
 {
@@ -75,7 +75,6 @@ Each card's `source` is always one of the retrieved evidence labels. The model c
 
 ## Flashcards
 
-- `GET /flashcards?conversation_id={id}` lists saved cards.
 - `PATCH /flashcards/{id}` accepts `{"status":"done"}` or `{"status":"unread"}` (`unread` also restores a removed card).
 - `DELETE /flashcards/{id}` removes one card: it is hidden but kept as `removed`, so later requests in the chat don't generate it again.
 - `DELETE /conversations/{id}/flashcards` deletes all of the chat's cards, removed ones included (a fresh start).

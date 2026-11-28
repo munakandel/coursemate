@@ -108,7 +108,6 @@ def delete_file_chunks(file_id):
 def _hit(chunk_id, doc, meta, similarity):
     return {"id": chunk_id, "text": doc, "source": meta["source"],
             "source_url": meta.get("source_url"), "file_id": meta["file_id"],
-            "source_type": "web" if meta.get("source_url") else "course",
             # Older indexes called the flag "asks_only"; reindex.py upgrades them.
             "low_value": bool(meta.get("low_value", meta.get("asks_only", False))),
             "similarity": similarity}

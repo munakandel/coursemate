@@ -128,9 +128,6 @@ def standalone_question(question, previous_questions, short_is_follow_up=True, m
 
 
 # ---------------------------------------------------------------- prompt
-MODES = ("question", "topic_set", "file_set")
-
-
 def build_prompt(question, hits, history=None, mode="question", count=None, topic=""):
     """`mode`: "question" (answer it), "topic_set" (cards about `topic`) or "file_set"
     (a study set across the attached files). `count`: exact number of cards wanted.
