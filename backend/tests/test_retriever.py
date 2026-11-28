@@ -1,0 +1,53 @@
+from collections import Counter
+
+import retriever
+
+
+def hit(text, similarity, source="x"):
+    return {"id": source, "text": text, "source": source, "similarity": similarity}
+
+
+def test_tokenize_keeps_algorithm_names_and_drops_stopwords():
+    assert retriever.tokenize("What is A* search in C++ and C#?") == ["a*", "search", "c++", "c#"]
+
+
+def test_diversify_merges_slide_build_steps_keeping_the_fuller_one():
+    step1 = hit("A* search algorithm mixes lowest cost first best first", 0.49, "page 28")
+    step2 = hit("A* search algorithm mixes lowest cost first best first frontier priority queue", 0.48, "page 29")
+    other = hit("Admissibility heuristic never overestimates remaining cost goal", 0.40, "page 37")
+    kept = retriever.diversify([step1, step2, other], k=5)
+    assert [h["source"] for h in kept] == ["page 29", "page 37"]   # fuller build, at the best rank
+    assert kept[0]["similarity"] == 0.49                          # keeps the better score
+
+
+def test_diversify_does_not_merge_chunks_with_too_few_words():
+    short = hit("A* search", 0.5, "title")
+    longer = hit("A* search uses path cost and heuristic values together", 0.4, "body")
+    assert len(retriever.diversify([short, longer], k=5)) == 2
+
+
+def test_diversify_stops_at_k():
+    hits = [hit(f"unique topic number {i} alpha beta gamma delta", 0.5, str(i)) for i in range(10)]
+    assert len(retriever.diversify(hits, k=3)) == 3
+
+
+def test_relevance_uses_the_best_similarity_anywhere_in_the_list(monkeypatch):
+    monkeypatch.setattr(retriever.config, "RELEVANCE_THRESHOLD", 0.35)
+    # After rank fusion the most similar chunk need not be first.
+    assert retriever.is_relevant([hit("a", 0.2), hit("b", 0.4)])
+    assert not retriever.is_relevant([hit("a", 0.2), hit("b", None)])
+    assert not retriever.is_relevant([])
+
+
+def test_bm25_ranks_the_chunk_with_the_rare_exact_term_first(monkeypatch):
+    docs = {
+        "c1": "search algorithms explore a graph of states",
+        "c2": "Q-learning updates Q values from rewards in reinforcement learning",
+        "c3": "learning from data with supervised learning and labels",
+    }
+    rows = [(cid, doc, {"source": cid}, Counter(retriever.tokenize(doc)), len(retriever.tokenize(doc)))
+            for cid, doc in docs.items()]
+    monkeypatch.setattr(retriever, "_lexical_rows", lambda file_ids: rows)
+    ranked = retriever.bm25_search("How does Q-learning work?", file_ids=["f"])
+    assert ranked[0][0] == "c2"
+    assert retriever.bm25_search("the and of", file_ids=["f"]) == []    # only stopwords
