@@ -1,28 +1,32 @@
 import { useRef, useState } from 'react'
 
 const STATUS_LABEL = { waiting: 'Waiting…', uploading: 'Uploading…', indexing: 'Indexing…', ready: 'Ready', error: 'Error' }
-export default function FilesPanel({ files, onUpload, onDelete }) {
+export default function FilesPanel({ files, loading, onUpload, onDelete }) {
   const inputRef = useRef(null)
   const [dragging, setDragging] = useState(false)
 
   // App.jsx queues the files and uploads them one at a time.
   const handleFiles = (list) => {
+    if (loading) return                            // wait until the file list has loaded
     Array.from(list).forEach((f) => onUpload(f))
   }
+
+  const openPicker = () => !loading && inputRef.current.click()
 
   return (
     <section className="panel files-panel">
       <h2>Course files</h2>
 
       <div
-        className={`dropzone ${dragging ? 'dragging' : ''}`}
-        onClick={() => inputRef.current.click()}
-        onDragOver={(e) => { e.preventDefault(); setDragging(true) }}
+        className={`dropzone ${dragging ? 'dragging' : ''} ${loading ? 'disabled' : ''}`}
+        onClick={openPicker}
+        onDragOver={(e) => { e.preventDefault(); if (!loading) setDragging(true) }}
         onDragLeave={() => setDragging(false)}
         onDrop={(e) => { e.preventDefault(); setDragging(false); handleFiles(e.dataTransfer.files) }}
         role="button"
-        tabIndex={0}
-        onKeyDown={(e) => e.key === 'Enter' && inputRef.current.click()}
+        tabIndex={loading ? -1 : 0}
+        aria-disabled={loading}
+        onKeyDown={(e) => e.key === 'Enter' && openPicker()}
       >
         <span className="dropzone-icon">＋</span>
         <span>Drop PDF or PPTX here</span>
@@ -37,8 +41,12 @@ export default function FilesPanel({ files, onUpload, onDelete }) {
         />
       </div>
 
-      {files.length === 0 ? (
-        <p className="empty">No files yet. Upload course material to start asking questions.</p>
+      {loading ? (
+        <div className="files-loading">
+          <span className="spinner" aria-hidden="true" />
+          Loading files…
+        </div>
+      ) : files.length === 0 ? (<p className="empty">No files yet. Upload course material to start asking questions.</p>
       ) : (
         <ul className="file-list">
           {files.map((f) => (

@@ -28,6 +28,7 @@ function loadMessages() {
 
 export default function App() {
   const [files, setFiles] = useState([])
+  const [filesLoading, setFilesLoading] = useState(true)   // true until the backend sends the file list
   const [cards, setCards] = useState(loadCards)        // {id, question, title, content, source, status}
   const [messages, setMessages] = useState(loadMessages)  // {id, role, text, kind}
   const [loading, setLoading] = useState(false)
@@ -58,7 +59,10 @@ export default function App() {
   }, [messages])
 
   useEffect(() => {
-    getFiles().then((d) => setFiles(d.files)).catch((e) => say('bot', e.message, 'error'))
+    getFiles()
+      .then((d) => setFiles(d.files))
+      .catch((e) => say('bot', e.message, 'error'))
+      .finally(() => setFilesLoading(false))
   }, [])
 
   // Every dropped file shows up right away as "Waiting…". Files are then uploaded
@@ -157,8 +161,7 @@ export default function App() {
       </nav>
 
       <main className={`layout show-${tab}`}>
-        <FilesPanel files={files} onUpload={handleUpload} onDelete={handleDelete} />
-        <FlashcardDeck
+        <FilesPanel files={files} loading={filesLoading} onUpload={handleUpload} onDelete={handleDelete} />        <FlashcardDeck
           cards={cards}
           focusId={focusId}
           loading={loading}
