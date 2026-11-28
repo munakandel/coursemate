@@ -1,0 +1,255 @@
+"""API tests through FastAPI's TestClient. The LLM is always mocked; the embedding
+model runs for real (it is local), so the first test takes a few seconds."""
+import sqlite3
+
+import pytest
+
+import config
+import database as db
+from conftest import make_pdf
+
+LECTURE = [
+    "A* Search\nA* search uses both path cost and heuristic values. f(p) = cost(p) + h(p) "
+    "estimates the total path cost of going from a start node to a goal via p.",
+    "Admissibility of A*\nIf there is a solution, A* always finds an optimal solution when the "
+    "branching factor is finite, arc costs are bounded above zero and h is admissible.",
+]
+
+
+@pytest.fixture
+def lecture(client, conversation):
+    response = client.post("/upload", data={"conversation_id": conversation},
+                           files={"file": ("Search.pdf", make_pdf(LECTURE), "application/pdf")})
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_upload_indexes_and_attaches_the_file(client, conversation, lecture):
+    assert lecture["status"] == "ready" and lecture["chunks"] == 2
+    detail = client.get(f"/conversations/{conversation}").json()
+    assert detail["attached_file_ids"] == [lecture["file_id"]]
+
+
+def test_unreadable_upload_leaves_nothing_behind(client, conversation):
+    before = {f["file_id"] for f in client.get("/files").json()["files"]}
+    response = client.post("/upload", data={"conversation_id": conversation},
+                           files={"file": ("scan.pdf", b"not really a pdf", "application/pdf")})
+    assert response.status_code == 400
+    assert {f["file_id"] for f in client.get("/files").json()["files"]} == before
+    assert not list(config.UPLOAD_DIR.glob("*_scan.pdf"))
+
+
+def test_unsupported_and_oversized_uploads_are_rejected(client, conversation, monkeypatch):
+    response = client.post("/upload", data={"conversation_id": conversation},
+                           files={"file": ("notes.docx", b"x", "application/octet-stream")})
+    assert response.status_code == 400
+    monkeypatch.setattr(config, "MAX_UPLOAD_MB", 0)
+    response = client.post("/upload", data={"conversation_id": conversation},
+                           files={"file": ("big.pdf", make_pdf(LECTURE), "application/pdf")})
+    assert response.status_code == 413
+    assert not list(config.UPLOAD_DIR.glob("*_big.pdf"))
+
+
+def test_safe_filename():
+    import main
+    assert main.safe_filename(r"..\..\evil.pdf") == "evil.pdf"
+    assert main.safe_filename("a:b?.pdf") == "a_b_.pdf"
+    assert main.safe_filename("") == "untitled"
+
+
+def test_ask_cites_the_retrieved_page(client, conversation, lecture, monkeypatch):
+    import generator
+
+    def fake_chat(prompt, **options):
+        assert "[1] (from Search.pdf, page" in prompt
+        return '{"answerable": true, "cards": [{"front": "What does A* use?", ' \
+               '"back": "Both path cost and heuristic values.", "source": 1}]}'
+    monkeypatch.setattr(generator, "_chat", fake_chat)
+    data = client.post("/ask", json={"question": "What does A* search use?",
+                                     "conversation_id": conversation}).json()
+    assert data["answerable"]
+    assert data["cards"][0]["source"].startswith("Search.pdf, page ")
+
+
+def test_ask_refuses_off_topic_questions_without_calling_the_model(client, conversation, lecture,
+                                                                   monkeypatch):
+    import generator
+    monkeypatch.setattr(generator, "_chat", lambda *a, **k: pytest.fail("model should not run"))
+    data = client.post("/ask", json={"question": "How do I bake sourdough bread?",
+                                     "conversation_id": conversation}).json()
+    assert data["answerable"] is False and data["kind"] == "refusal"
+    assert "sourdough" in data["message"] and "Search.pdf" in data["message"]
+
+
+def cards_json(*fronts, source=1):
+    import json
+    return json.dumps({"answerable": True, "cards": [
+        {"front": f, "back": answer_for(f), "source": source} for f in fronts]})
+
+
+def answer_for(front):
+    """A distinct answer per question, so the repeat filter only sees real repeats."""
+    return "It says " + " ".join(reversed(front.rstrip("?").split())) + " clearly."
+
+
+def test_requested_count_is_met_by_topping_up(client, conversation, lecture, monkeypatch):
+    import generator
+    prompts = []
+    replies = iter([cards_json("What does A* use?", "What is f(p)?"),      # model stops at 2
+                    cards_json("What does h(p) estimate?", "What does A* use?"),  # 1 new, 1 repeat
+                    cards_json("When is A* optimal?", "What is cost(p)?")])
+
+    def fake_chat(prompt, **options):
+        prompts.append(prompt)
+        return next(replies)
+    monkeypatch.setattr(generator, "_chat", fake_chat)
+    data = client.post("/ask", json={"question": "can you please generate 4 slides about A* search?",
+                                     "conversation_id": conversation}).json()
+    assert data["request"] == "topic_set" and data["label"] == "A* search"
+    assert [c["front"] for c in data["cards"]] == [
+        "What does A* use?", "What is f(p)?", "What does h(p) estimate?", "When is A* optimal?"]
+    assert "Create exactly 4 flashcards." in prompts[0]
+    assert "Create exactly 2 flashcards." in prompts[1]
+    assert "What does A* use?" not in prompts[1]   # existing cards are never echoed to the model
+    assert 'Topic: A* search' in prompts[0] and "generate 4 slides" not in prompts[0]
+
+
+def test_new_topic_does_not_carry_earlier_questions(client, conversation, lecture, monkeypatch):
+    import generator
+    prompts = []
+
+    def fake_chat(prompt, **options):
+        prompts.append(prompt)
+        return cards_json("What does A* use?", "What is f(p)?")
+    monkeypatch.setattr(generator, "_chat", fake_chat)
+    for q in ["What is the history of search?", "make 2 flashcards about admissibility"]:
+        client.post("/ask", json={"question": q, "conversation_id": conversation})
+    assert "Earlier questions" not in prompts[-1]
+    assert "history of search" not in prompts[-1]
+
+
+def test_more_continues_the_previous_topic(client, conversation, lecture, monkeypatch):
+    import generator
+    prompts = []
+
+    def fake_chat(prompt, **options):
+        prompts.append(prompt)
+        # The model repeats itself first; only the new card should survive.
+        return cards_json("When is A* admissible?", f"Variant {len(prompts)} of the admissibility rule?")
+    monkeypatch.setattr(generator, "_chat", fake_chat)
+    first = client.post("/ask", json={"question": "make 1 flashcard about admissibility",
+                                      "conversation_id": conversation}).json()
+    data = client.post("/ask", json={"question": "give me 1 more",
+                                     "conversation_id": conversation}).json()
+    assert data["request"] == "topic_set" and data["label"] == "admissibility"
+    assert first["cards"][0]["front"] == "When is A* admissible?"
+    assert [c["front"] for c in data["cards"]] == ["Variant 2 of the admissibility rule?"]
+
+
+def test_help_is_answered_without_searching(client, conversation, lecture, monkeypatch):
+    import generator
+    monkeypatch.setattr(generator, "_chat", lambda *a, **k: pytest.fail("model should not run"))
+    data = client.post("/ask", json={"question": "what can you do?",
+                                     "conversation_id": conversation}).json()
+    assert data["kind"] == "help" and "Search.pdf" in data["message"]
+
+
+def test_ask_returns_503_and_records_it_when_ollama_is_down(client, conversation, lecture,
+                                                            monkeypatch):
+    import generator
+
+    def down(*_args, **_kwargs):
+        raise generator.GenerationError("connection refused")
+    monkeypatch.setattr(generator, "_chat", down)
+    response = client.post("/ask", json={"question": "What does A* search use?",
+                                         "conversation_id": conversation})
+    assert response.status_code == 503
+    messages = client.get(f"/conversations/{conversation}").json()["messages"]
+    assert [(m["role"], m["kind"]) for m in messages][-2:] == [("user", None), ("assistant", "error")]
+
+
+def test_add_webpage_indexes_sections_with_links(client, conversation, monkeypatch):
+    import webpage
+    html = ("<html><head><title>Heuristics</title></head><body><main><h2>Admissible heuristics</h2>"
+            "<p>" + "An admissible heuristic never overestimates the true cost to reach the goal. " * 20
+            + "</p></main></body></html>")
+    monkeypatch.setattr(webpage, "fetch",
+                        lambda url: ("https://x.test/h", "text/html", html.encode(), "utf-8"))
+    response = client.post("/webpages", json={"url": "https://x.test/h", "conversation_id": conversation})
+    assert response.status_code == 200, response.text
+    page = response.json()
+    assert (page["filename"], page["origin"], page["external_id"]) == ("Heuristics", "web", "https://x.test/h")
+
+    import retriever
+    hits = retriever.search("admissible heuristic overestimates", file_ids=[page["file_id"]])
+    assert hits[0]["source"] == 'Heuristics, section "Admissible heuristics"'
+    assert hits[0]["source_url"] == "https://x.test/h"
+
+
+def test_add_webpage_reports_fetch_errors(client, conversation):
+    response = client.post("/webpages", json={"url": "ftp://nope", "conversation_id": conversation})
+    assert response.status_code == 400 and "http" in response.json()["detail"]
+
+
+def test_migration_drops_the_old_web_toggle_and_keeps_data(tmp_path, monkeypatch):
+    # A version-0 database: today's schema plus the old per-conversation web toggle.
+    path = tmp_path / "old.db"
+    old_schema = db.SCHEMA.replace("title TEXT NOT NULL,",
+                                   "title TEXT NOT NULL,\n web_enabled INTEGER NOT NULL DEFAULT 0,", 1)
+    con = sqlite3.connect(path)
+    con.executescript(old_schema)
+    con.execute("INSERT INTO conversations VALUES ('conv_1', 'Old chat', 1, '2026-01-01', '2026-01-01')")
+    con.commit()
+    con.close()
+    monkeypatch.setattr(config, "DATABASE_PATH", path)
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(config, "FILES_DB", tmp_path / "none.json")
+    db.init_db()
+    db.init_db()                                     # running again is a no-op
+    con = sqlite3.connect(path)
+    columns = [row[1] for row in con.execute("PRAGMA table_info(conversations)")]
+    version = con.execute("PRAGMA user_version").fetchone()[0]
+    con.close()
+    assert "web_enabled" not in columns
+    assert version == len(db.MIGRATIONS)
+    assert db.get_conversation("conv_1")["title"] == "Old chat"
+
+
+def test_cards_are_grouped_into_labelled_sets(client, conversation, lecture, monkeypatch):
+    import generator
+    monkeypatch.setattr(generator, "_chat", lambda *a, **k: cards_json("What does A* use?"))
+    data = client.post("/ask", json={"question": "make 1 flashcard about A* search",
+                                     "conversation_id": conversation}).json()
+    card = data["cards"][0]
+    assert card["label"] == "A* search" and card["message_id"]
+    stored = client.get(f"/conversations/{conversation}").json()["cards"]
+    assert stored[0]["label"] == "A* search" and stored[0]["message_id"] == card["message_id"]
+
+
+def test_removed_cards_are_hidden_restorable_and_never_regenerated(client, conversation, lecture,
+                                                                   monkeypatch):
+    import generator
+    monkeypatch.setattr(generator, "_chat", lambda *a, **k: cards_json("What does A* use?"))
+    card = client.post("/ask", json={"question": "make 1 flashcard about A* search",
+                                     "conversation_id": conversation}).json()["cards"][0]
+    assert client.delete(f"/flashcards/{card['id']}").json()["status"] == "removed"
+    assert client.get(f"/conversations/{conversation}").json()["cards"] == []
+
+    # Asking again: the model offers the same card, but it was removed, so it is a repeat.
+    again = client.post("/ask", json={"question": "make 1 flashcard about A* search",
+                                      "conversation_id": conversation}).json()
+    assert again["answerable"] is False
+
+    assert client.patch(f"/flashcards/{card['id']}", json={"status": "unread"}).json()["status"] == "unread"
+    assert len(client.get(f"/conversations/{conversation}").json()["cards"]) == 1
+    assert client.delete("/flashcards/c_missing").status_code == 404
+
+
+def test_delete_conversation_keeps_the_files(client, lecture):
+    cid = client.post("/conversations", json={"title": "temp"}).json()["id"]
+    client.put(f"/conversations/{cid}/files", json={"file_ids": [lecture["file_id"]]})
+    assert client.delete(f"/conversations/{cid}").json() == {"deleted": cid}
+    assert client.get(f"/conversations/{cid}").status_code == 404
+    assert cid not in [c["id"] for c in client.get("/conversations").json()["conversations"]]
+    assert lecture["file_id"] in [f["file_id"] for f in client.get("/files").json()["files"]]
+    assert client.delete(f"/conversations/{cid}").status_code == 404

@@ -6,7 +6,7 @@ Every line should say OK. If something says FAIL, read the hint printed next to 
 """
 import sys
 
-MODEL = "llama3.2:3b"  # change if your team picked a different Ollama model
+from config import LLM_MODEL as MODEL   # one place to change the model: config.py
 results = []
 
 

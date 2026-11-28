@@ -1,116 +1,92 @@
-# CourseMate API Contract (v1)
+# CourseMate API Contract (v2)
 
-Agreed in Stage 1 so the backend and frontend can be built in parallel.
-Base URL during development: `http://localhost:8000`
-Change this file only after the whole team agrees.
+Base URL during development: `http://localhost:8000`.
 
----
+## Conversations and history
 
-## 1. Upload a file
+- `GET /conversations` lists conversations with message and card counts.
+- `POST /conversations` with `{"title":"New conversation"}` creates one.
+- `GET /conversations/{id}` returns conversation metadata, `attached_file_ids`, `messages`, and `cards`.
+- `PATCH /conversations/{id}` updates `title`.
+- `DELETE /conversations/{id}` deletes the chat with its messages and cards; files stay in the library.
+- `PUT /conversations/{id}/files` with `{"file_ids":["f_123"]}` replaces the attached-file set.
 
-`POST /upload` (multipart form, field name `file`; accepts `.pdf` and `.pptx` only)
+Messages and cards are stored in `backend/data/coursemate.db`.
 
-Success `200`:
-```json
-{
-  "file_id": "f_3a9c",
-  "filename": "Lecture3_Search.pptx",
-  "status": "ready",
-  "chunks": 42
-}
-```
+## Files
 
-Error `400`:
-```json
-{ "error": "Only PDF and PPTX files are supported." }
-```
+`POST /upload` accepts multipart fields `file` and `conversation_id`. PDF and PPTX are supported. The returned object contains `file_id`, `filename`, `status`, and `chunks`. If no text can be extracted the response is `400 {"detail": "..."}` and nothing is stored.
 
----
+`POST /webpages` with `{"url":"https://…","conversation_id":"conv_123"}` fetches one page, indexes its readable text split at headings, and attaches it to the conversation. The file record has `origin: "web"` and the page URL in `external_id`. A URL serving a PDF is indexed as a PDF. Errors (bad URL, 404, unsupported content type, over 5 MB) return `400 {"detail": "..."}`.
 
-## 2. List uploaded files
+- `GET /files` lists the local library.
+- `DELETE /files/{file_id}` removes the file and its indexed chunks.
 
-`GET /files`
+## Ask
+
+`POST /ask`:
 
 ```json
 {
-  "files": [
-    { "file_id": "f_3a9c", "filename": "Lecture3_Search.pptx", "status": "ready", "chunks": 42 },
-    { "file_id": "f_7b21", "filename": "Chapter4_Heuristics.pdf", "status": "ready", "chunks": 18 }
-  ]
+  "question": "What makes an A* heuristic admissible?",
+  "conversation_id": "conv_123"
 }
 ```
 
-`status` is one of: `"indexing"`, `"ready"`, `"error"`.
+Successful response:
 
----
-
-## 3. Delete a file
-
-`DELETE /files/{file_id}`
-
-```json
-{ "deleted": "f_3a9c" }
-```
-
-Also removes that file's chunks from the vector database.
-
----
-
-## 4. Ask a question
-
-`POST /ask`
-
-Request:
-```json
-{ "question": "What is A* search?" }
-```
-
-### 4a. Answer found in the uploaded content
 ```json
 {
   "answerable": true,
-  "question": "What is A* search?",
+  "question": "What makes an A* heuristic admissible?",
+  "message": "Created 2 flashcards from Lecture.pdf, page 4",
+  "conversation_id": "conv_123",
+  "search_query": "What makes an A* heuristic admissible?",
+  "request": "question",
+  "requested": null,
+  "label": "What makes an A* heuristic admissible?",
+  "kind": "success",
   "cards": [
     {
-      "id": "c_001",
-      "title": "What A* does",
-      "content": "A* is a best-first search that finds the lowest-cost path from start to goal.",
-      "source": "Lecture3_Search.pptx, slide 12"
-    },
-    {
-      "id": "c_002",
-      "title": "The A* formula",
-      "content": "A* ranks nodes by f(n) = g(n) + h(n): cost so far plus estimated cost to the goal.",
-      "source": "Lecture3_Search.pptx, slide 13"
+      "id": "c_123",
+      "front": "When is a heuristic admissible?",
+      "back": "It never overestimates the true remaining cost.",
+      "source": "Lecture.pdf, page 4",
+      "source_url": null,
+      "status": "unread",
+      "message_id": "msg_abc",
+      "label": "What makes an A* heuristic admissible?"
     }
   ]
 }
 ```
 
-Rules:
-- 2 to 5 cards per question.
-- Each card: one idea, `content` at most 60 words.
-- `source` is always `"<filename>, slide N"` or `"<filename>, page N"`.
-- Card `id`s are unique across the whole session.
+Cards from a webpage source (or a PDF fetched from a link) carry the URL in `source_url`. Without relevant evidence in the attached sources, `answerable` is false.
 
-### 4b. Answer NOT in the uploaded content
-```json
-{
-  "answerable": false,
-  "question": "What is blockchain?",
-  "message": "I can't give an answer. You need to upload content related to this question."
-}
-```
+If the local LLM (Ollama) is unreachable the response is `503 {"detail": "..."}`; the question and the error are still saved to the conversation.
 
-The frontend shows `message` in the chat and creates no cards.
-The message text must stay exactly as written above.
+`request` is how the message was understood: `question`, `topic_set` ("make 5 flashcards about X": only X is searched, `requested` is 5), `file_set` ("generate flashcards for these files") or `help` (answered without searching; `kind: "help"`). Refusals have `kind: "refusal"` and name the files searched.
 
----
+Cards from one request share `message_id` (the reply that created them) and `label` (the set name).
 
-## Frontend-only card state (not sent to the backend)
+`search_query` is the question or topic actually searched: follow-ups such as "Is it optimal?" are rewritten into a standalone question first.
 
-The frontend adds two fields when it stores a card:
-```json
-{ "...card fields...", "question": "What is A* search?", "status": "unread" }
-```
-`status` is `"unread"` or `"done"` (crossed off).
+Each card's `source` is always one of the retrieved evidence labels. The model cites evidence by block number and cards citing anything else are dropped.
+
+## Flashcards
+
+- `GET /flashcards?conversation_id={id}` lists saved cards.
+- `PATCH /flashcards/{id}` accepts `{"status":"done"}` or `{"status":"unread"}` (`unread` also restores a removed card).
+- `DELETE /flashcards/{id}` removes one card: it is hidden but kept as `removed`, so later requests in the chat don't generate it again.
+- `DELETE /conversations/{id}/flashcards` deletes all of the chat's cards, removed ones included (a fresh start).
+
+## Google Drive
+
+- `GET /google/status`
+- `GET /google/connect`
+- `GET /google/callback` is the OAuth redirect.
+- `GET /google/files?q={query}`
+- `POST /google/import` with `{"conversation_id":"conv_123","file_id":"google-id"}`
+- `DELETE /google/connection`
+
+Google Drive routes require `backend/client_secret.json` and the optional Google packages in `backend/requirements.txt`.

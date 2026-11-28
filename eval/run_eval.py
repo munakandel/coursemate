@@ -11,15 +11,36 @@ import time
 import urllib.request
 from pathlib import Path
 
-API = "http://localhost:8000/ask"
+API = "http://localhost:8000"
 HERE = Path(__file__).parent
 
 
-def ask(question):
-    req = urllib.request.Request(API, data=json.dumps({"question": question}).encode(),
+def call(method, path, body=None, timeout=300):
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(API + path, data=data, method=method,
                                  headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=300) as r:
+    with urllib.request.urlopen(req, timeout=timeout) as r:
         return json.loads(r.read())
+
+
+def eval_conversation():
+    """A fresh conversation with every ready file attached, so results don't depend
+    on which files happen to be attached to the app's oldest conversation."""
+    file_ids = [f["file_id"] for f in call("GET", "/files")["files"] if f["status"] == "ready"]
+    if not file_ids:
+        raise SystemExit("No ready files. Upload the course files through the app first.")
+    conversation = call("POST", "/conversations", {"title": f"Eval {time.strftime('%Y-%m-%d %H:%M')}"})
+    call("PUT", f"/conversations/{conversation['id']}/files", {"file_ids": file_ids})
+    print(f"Evaluating in {conversation['id']} with {len(file_ids)} files
+")
+    return conversation["id"]
+
+
+CONVERSATION_ID = eval_conversation()
+
+
+def ask(question):
+    return call("POST", "/ask", {"question": question, "conversation_id": CONVERSATION_ID})
 
 
 rows = list(csv.DictReader(open(HERE / "test_questions.csv", encoding="utf-8")))
@@ -37,7 +58,7 @@ for i, r in enumerate(rows, 1):
         "num_cards": len(sources),
         "source_hit": (exp in sources) if (exp and resp["answerable"]) else "",
         "seconds": secs,
-        "cards": " || ".join(f"{c['title']}: {c['content']} [{c['source']}]" for c in resp.get("cards", [])),
+        "cards": " || ".join(f"{c['front']}: {c['back']} [{c['source']}]" for c in resp.get("cards", [])),
     })
     print(f"[{i}/{len(rows)}] {'ANSWER' if resp['answerable'] else 'REFUSE'} ({secs}s) {r['question']}")
 
