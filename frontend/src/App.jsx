@@ -3,9 +3,9 @@ import FilesPanel from './components/FilesPanel'
 import ChatPanel from './components/ChatPanel'
 import FlashcardDeck from './components/FlashcardDeck'
 import {
-  askQuestion, clearConversationCards, createConversation, deleteFile, getConversation,
-  getConversations, getFiles, getGoogleFiles, getGoogleStatus, importGoogleFile,
-  connectGoogle, setConversationFiles, updateCard, updateConversation, uploadFile, USE_MOCK,
+  addWebpage, askQuestion, clearConversationCards, createConversation, deleteFile,
+  getConversation, getConversations, getFiles, getGoogleFiles, getGoogleStatus, importGoogleFile,
+  connectGoogle, setConversationFiles, updateCard, uploadFile, USE_MOCK,
 } from './api'
 import './App.css'
 
@@ -18,7 +18,6 @@ export default function App() {
   const [attachedIds, setAttachedIds] = useState([])
   const [cards, setCards] = useState([])
   const [messages, setMessages] = useState([])
-  const [webEnabled, setWebEnabled] = useState(false)
   const [googleStatus, setGoogleStatus] = useState({ configured: false, connected: false })
   const [driveFiles, setDriveFiles] = useState([])
   const [driveLoading, setDriveLoading] = useState(false)
@@ -49,7 +48,6 @@ export default function App() {
     setMessages(detail.messages)
     setCards(detail.cards)
     setAttachedIds(detail.attached_file_ids)
-    setWebEnabled(detail.web_enabled)
   }
 
   useEffect(() => {
@@ -127,13 +125,21 @@ export default function App() {
     }
   }
 
-  const handleWebChange = async (enabled) => {
-    setWebEnabled(enabled)
+  // Returns true on success so the panel can clear (or keep) the pasted link.
+  const handleAddWebpage = async (url) => {
+    const conversationId = activeRef.current
+    if (!conversationId) return false
+    const tempId = 'tmp_' + msgId()
+    setFiles((items) => [...items, { file_id: tempId, filename: url, status: 'fetching', chunks: 0 }])
     try {
-      await updateConversation(activeId, { web_enabled: enabled })
+      const saved = await addWebpage(url, conversationId)
+      setFiles((items) => items.map((item) => item.file_id === tempId ? saved : item))
+      if (isActive(conversationId)) setAttachedIds((ids) => [...ids, saved.file_id])
+      return true
     } catch (error) {
-      setWebEnabled(!enabled)
-      say('assistant', error.message, 'error')
+      setFiles((items) => items.filter((item) => item.file_id !== tempId))
+      if (isActive(conversationId)) say('assistant', `Could not add ${url}: ${error.message}`, 'error')
+      return false
     }
   }
 
@@ -171,7 +177,7 @@ export default function App() {
     say('user', question)
     setPendingIds((ids) => [...ids, conversationId])
     try {
-      const response = await askQuestion(question, conversationId, webEnabled)
+      const response = await askQuestion(question, conversationId)
       // The backend has saved the reply either way; only paint it if it's still on screen.
       if (!isActive(conversationId)) return
       say('assistant', response.message, response.answerable ? 'success' : 'refusal')
@@ -238,8 +244,7 @@ export default function App() {
           onToggleFile={handleToggleFile}
           onUpload={handleUpload}
           onDelete={handleDelete}
-          webEnabled={webEnabled}
-          onWebChange={handleWebChange}
+          onAddWebpage={handleAddWebpage}
           googleStatus={googleStatus}
           driveFiles={driveFiles}
           driveLoading={driveLoading}
@@ -253,7 +258,7 @@ export default function App() {
           onToggleDone={toggleDone}
           onClear={clearCards}
         />
-        <ChatPanel messages={messages} loading={pendingIds.includes(activeId)} onAsk={handleAsk} webEnabled={webEnabled} />
+        <ChatPanel messages={messages} loading={pendingIds.includes(activeId)} onAsk={handleAsk} />
       </main>
     </div>
   )

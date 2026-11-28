@@ -7,7 +7,7 @@ Base URL during development: `http://localhost:8000`.
 - `GET /conversations` lists conversations with message and card counts.
 - `POST /conversations` with `{"title":"New conversation"}` creates one.
 - `GET /conversations/{id}` returns conversation metadata, `attached_file_ids`, `messages`, and `cards`.
-- `PATCH /conversations/{id}` updates `title` or `web_enabled`.
+- `PATCH /conversations/{id}` updates `title`.
 - `PUT /conversations/{id}/files` with `{"file_ids":["f_123"]}` replaces the attached-file set.
 
 Messages and cards are stored in `backend/data/coursemate.db`.
@@ -15,6 +15,8 @@ Messages and cards are stored in `backend/data/coursemate.db`.
 ## Files
 
 `POST /upload` accepts multipart fields `file` and `conversation_id`. PDF and PPTX are supported. The returned object contains `file_id`, `filename`, `status`, and `chunks`. If no text can be extracted the response is `400 {"detail": "..."}` and nothing is stored.
+
+`POST /webpages` with `{"url":"https://…","conversation_id":"conv_123"}` fetches one page, indexes its readable text split at headings, and attaches it to the conversation. The file record has `origin: "web"` and the page URL in `external_id`. A URL serving a PDF is indexed as a PDF. Errors (bad URL, 404, unsupported content type, over 5 MB) return `400 {"detail": "..."}`.
 
 - `GET /files` lists the local library.
 - `DELETE /files/{file_id}` removes the file and its indexed chunks.
@@ -26,8 +28,7 @@ Messages and cards are stored in `backend/data/coursemate.db`.
 ```json
 {
   "question": "What makes an A* heuristic admissible?",
-  "conversation_id": "conv_123",
-  "allow_web": false
+  "conversation_id": "conv_123"
 }
 ```
 
@@ -39,7 +40,6 @@ Successful response:
   "question": "What makes an A* heuristic admissible?",
   "message": "Created 2 flashcards from Lecture.pdf, page 4",
   "conversation_id": "conv_123",
-  "web_searched": false,
   "search_query": "What makes an A* heuristic admissible?",
   "cards": [
     {
@@ -54,7 +54,7 @@ Successful response:
 }
 ```
 
-When `allow_web` is true, CourseMate also queries the configured SearXNG instance. Web cards contain a URL in `source_url`. Without relevant course or web evidence, `answerable` is false.
+Cards from a webpage source (or a PDF fetched from a link) carry the URL in `source_url`. Without relevant evidence in the attached sources, `answerable` is false.
 
 If the local LLM (Ollama) is unreachable the response is `503 {"detail": "..."}`; the question and the error are still saved to the conversation.
 

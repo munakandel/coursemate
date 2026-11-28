@@ -1,17 +1,34 @@
 import { useRef, useState } from 'react'
 
-const STATUS_LABEL = { indexing: 'Indexing…', ready: 'Ready', error: 'Error', uploading: 'Uploading…' }
+const STATUS_LABEL = {
+  indexing: 'Indexing…', ready: 'Ready', error: 'Error', uploading: 'Uploading…', fetching: 'Fetching…',
+}
+
+// Badge text: WEB for pasted pages (a linked PDF still says PDF), else the extension.
+const fileKind = (file) => {
+  const ext = file.filename.split('.').pop().toLowerCase()
+  if (ext === 'pdf' || ext === 'pptx') return ext.toUpperCase()
+  return file.origin === 'web' || file.status === 'fetching' ? 'WEB' : ext.toUpperCase()
+}
 
 export default function FilesPanel({
   conversations, activeId, onSelectConversation, onNewConversation,
-  files, attachedIds, onToggleFile, onUpload, onDelete, webEnabled, onWebChange,
+  files, attachedIds, onToggleFile, onUpload, onDelete, onAddWebpage,
   googleStatus, driveFiles, driveLoading, onGoogleConnect, onBrowseDrive, onDriveImport,
 }) {
   const inputRef = useRef(null)
   const [dragging, setDragging] = useState(false)
   const [showDrive, setShowDrive] = useState(false)
   const [driveQuery, setDriveQuery] = useState('')
+  const [pageUrl, setPageUrl] = useState('')
   const handleFiles = (list) => Array.from(list).forEach(onUpload)
+  const submitWebpage = async (event) => {
+    event.preventDefault()
+    const url = pageUrl.trim()
+    if (!url) return
+    setPageUrl('')
+    if (!(await onAddWebpage(url))) setPageUrl(url)   // keep the link so it can be fixed
+  }
 
   return (
     <section className="panel files-panel">
@@ -93,20 +110,23 @@ export default function FilesPanel({
         </div>
       )}
 
-      <label className="web-option">
-        <input
-          type="checkbox"
-          checked={webEnabled}
-          onChange={(event) => onWebChange(event.target.checked)}
-        />
-        <span>
-          Allow web search
-          <small>Use local SearXNG and cite results</small>
-        </span>
-      </label>
+      <form className="webpage-form" onSubmit={submitWebpage}>
+        <label htmlFor="webpage-url">Add a webpage</label>
+        <div>
+          <input
+            id="webpage-url"
+            type="url"
+            value={pageUrl}
+            onChange={(event) => setPageUrl(event.target.value)}
+            placeholder="https://…"
+          />
+          <button disabled={!pageUrl.trim()}>Add</button>
+        </div>
+        <small>Its text becomes a source for this conversation; cards link back to it.</small>
+      </form>
 
       {files.length === 0 ? (
-        <p className="empty">No files yet. Upload course material or enable web search.</p>
+        <p className="empty">No sources yet. Upload course files or paste a webpage link.</p>
       ) : (
         <ul className="file-list">
           {files.map((file) => (
@@ -118,17 +138,20 @@ export default function FilesPanel({
                 disabled={file.status !== 'ready'}
                 onChange={() => onToggleFile(file.file_id)}
               />
-              <span className={`file-type ${file.filename.toLowerCase().endsWith('.pdf') ? 'pdf' : 'pptx'}`}>
-                {file.filename.split('.').pop().toUpperCase()}
-              </span>
+              <span className={`file-type ${fileKind(file).toLowerCase()}`}>{fileKind(file)}</span>
               <div className="file-info">
-                <span className="file-name" title={file.filename}>{file.filename}</span>
+                {file.origin === 'web' && file.external_id ? (
+                  <a className="file-name" href={file.external_id} target="_blank" rel="noreferrer"
+                    title={file.external_id}>{file.filename}</a>
+                ) : (
+                  <span className="file-name" title={file.filename}>{file.filename}</span>
+                )}
                 <span className={`file-status ${file.status}`}>
                   {STATUS_LABEL[file.status] || file.status}
                   {file.status === 'ready' && ` · ${file.chunks} chunks`}
                 </span>
               </div>
-              {file.status !== 'uploading' && (
+              {file.status !== 'uploading' && file.status !== 'fetching' && (
                 <button className="icon-btn" onClick={() => onDelete(file)} aria-label={`Delete ${file.filename}`}>
                   ×
                 </button>

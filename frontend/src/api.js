@@ -6,7 +6,7 @@ import mockFiles from '../mock/files.json'
 const BASE = import.meta.env.VITE_API_URL || 'http://localhost:8000'
 export const USE_MOCK = import.meta.env.VITE_USE_MOCK === 'true'
 const mockConversation = {
-  id: 'conv_mock', title: 'Mock conversation', web_enabled: false,
+  id: 'conv_mock', title: 'Mock conversation',
   attached_file_ids: mockFiles.files.map((f) => f.file_id), messages: [], cards: [],
 }
 
@@ -39,6 +39,14 @@ export async function uploadFile(file, conversationId) {
   return request('/upload', { method: 'POST', body: form })
 }
 
+export async function addWebpage(url, conversationId) {
+  if (USE_MOCK) {
+    return { file_id: 'f_web_mock', filename: 'Mock webpage', status: 'ready', chunks: 4,
+      origin: 'web', external_id: url }
+  }
+  return request('/webpages', json('POST', { url, conversation_id: conversationId }))
+}
+
 export async function deleteFile(fileId) {
   if (USE_MOCK) return { deleted: fileId }
   return request(`/files/${fileId}`, { method: 'DELETE' })
@@ -69,7 +77,7 @@ export async function setConversationFiles(id, fileIds) {
   return request(`/conversations/${id}/files`, json('PUT', { file_ids: fileIds }))
 }
 
-export async function askQuestion(question, conversationId, allowWeb) {
+export async function askQuestion(question, conversationId) {
   if (USE_MOCK) {
     const known = /a\*|search|heuristic/i.test(question)
     if (!known) return { ...mockRefusal, question }
@@ -81,9 +89,7 @@ export async function askQuestion(question, conversationId, allowWeb) {
       })),
     }
   }
-  return request('/ask', json('POST', {
-    question, conversation_id: conversationId, allow_web: allowWeb,
-  }))
+  return request('/ask', json('POST', { question, conversation_id: conversationId }))
 }
 
 export async function updateCard(id, status) {

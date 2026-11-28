@@ -40,9 +40,7 @@ CONVERSATION_ID = eval_conversation()
 
 
 def ask(question):
-    # allow_web=False: measure course retrieval only.
-    return call("POST", "/ask", {"question": question, "conversation_id": CONVERSATION_ID,
-                                 "allow_web": False})
+    return call("POST", "/ask", {"question": question, "conversation_id": CONVERSATION_ID})
 
 
 rows = list(csv.DictReader(open(HERE / "test_questions.csv", encoding="utf-8")))

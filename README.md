@@ -1,8 +1,8 @@
 # CourseMate
 
-A local RAG-based teaching assistant. Upload course PDFs and PPTX files, ask questions, and study generated question/answer flashcards. Conversations, messages, file attachments, and flashcard progress are saved in SQLite. Optional web search runs through your own SearXNG instance.
+A local RAG-based teaching assistant. Upload course PDFs and PPTX files, ask questions, and study generated question/answer flashcards. You can also paste a webpage link as a source. Conversations, messages, file attachments, and flashcard progress are saved in SQLite.
 
-The application stack is free and open source and runs locally. Web searches still contact the upstream search engines configured in SearXNG.
+The application stack is free and open source and runs locally. The only outside requests are the webpages you choose to add (and Google Drive, if you connect it).
 
 ## Folder structure
 
@@ -11,9 +11,11 @@ coursemate/
 ├── backend/                Python API (FastAPI)
 │   ├── config.py           all settings (model, chunk size, threshold...)
 │   ├── ingest.py           PDF/PPTX -> text -> clean -> chunks
-│   ├── retriever.py        embeddings + ChromaDB + search + relevance check
+│   ├── webpage.py          fetch a pasted URL -> readable text split at headings
+│   ├── retriever.py        embeddings + ChromaDB + hybrid (BM25 + vector) search
+│   ├── reindex.py          rebuild the vector index from stored uploads
 │   ├── generator.py        local LLM (Ollama) -> flashcards (JSON)
-│   ├── main.py             API: /upload /files /files/{id} /ask
+│   ├── main.py             API: /upload /webpages /files /ask /conversations
 │   ├── check_setup.py      verifies your installation
 │   └── requirements.txt
 ├── frontend/               React + Vite + Swiper
@@ -45,25 +47,31 @@ npm run dev
 
 Open http://localhost:5173, start a conversation, attach files from `demo_files/`, and ask "What is A* search?".
 
-## Optional local web search
+## How answers are found
 
-Install Docker Desktop (or another Docker Compose implementation), then start SearXNG from the project root:
+1. **Ingest.** PDF pages and PPTX slides are cleaned (headers, footers and math look-alike characters such as `A∗` are normalised) and split into chunks of about 180 words. That fits the embedding model's 256-token window.
+2. **Retrieve.** Hybrid search: vector similarity (`all-MiniLM-L6-v2`) and BM25 keyword scores are fused with Reciprocal Rank Fusion, limited to the files attached to the conversation. Slide build-ups (page 29 = page 28 + one bullet) are merged so the top 5 are distinct.
+3. **Refuse or answer.** If the best cosine similarity is below `RELEVANCE_THRESHOLD`, CourseMate refuses. Exercise slides that only pose questions are not used as evidence.
+4. **Generate.** `llama3.2:3b` writes 2–5 cards as schema-constrained JSON and cites the numbered evidence block. A card citing anything that wasn't retrieved is dropped.
+
+Follow-up questions such as "Is it optimal?" are rewritten into standalone questions ("Is A* search optimal?") before searching.
+
+After changing chunking or the embedding model, rebuild the index from the stored files:
 
 ```bash
-docker compose up -d searxng
+cd backend
+python reindex.py
 ```
 
-SearXNG listens only on `127.0.0.1:8080`. In CourseMate, turn on **Allow web search** for the conversation. CourseMate sends the question to SearXNG, uses returned snippets as evidence, and preserves result URLs on the flashcards. Stop it with `docker compose stop searxng`.
+## Webpages as sources
 
-To use a different instance, set `SEARXNG_URL` before starting the backend:
+Paste a link under **Add a webpage** in the library panel. CourseMate fetches that one page and keeps the readable text, dropping navigation, scripts, reference lists and `[edit]`/`[12]` markers. It then splits the text at its headings and indexes it like any other file in the current conversation. Cards cite `Page title, section "Heading"` and link back to the page. A link that serves a PDF (for example an arXiv paper) goes through the normal PDF pipeline.
 
-```powershell
-$env:SEARXNG_URL = "http://127.0.0.1:8080"
-```
+Pages behind a login, or built entirely by JavaScript, have no readable HTML to fetch. Save those as PDF and upload them instead.
 
 ## Optional Google Drive import
 
-Google Drive is connected directly through its OAuth and Drive APIs; it is not required for local uploads or web search.
+Google Drive is connected directly through its OAuth and Drive APIs; it is not required for local uploads or webpages.
 
 1. In Google Cloud Console, enable the Google Drive API and create an OAuth client of type **Web application**.
 2. Add `http://127.0.0.1:8000/google/callback` as an authorized redirect URI.
@@ -75,7 +83,7 @@ The local file browser requests read-only Drive access so it can list files. Nat
 
 ## Optional MCP server
 
-`backend/mcp_server.py` exposes conversation-scoped course search, SearXNG search, Drive listing, and Drive import as MCP tools over local stdio. After installing the backend requirements, an MCP host can launch it with:
+`backend/mcp_server.py` exposes conversation-scoped course search, adding a webpage as a source, Drive listing, and Drive import as MCP tools over local stdio. After installing the backend requirements, an MCP host can launch it with:
 
 ```text
 command: <project>/backend/venv/Scripts/python.exe
@@ -83,7 +91,7 @@ args: [<project>/backend/mcp_server.py]
 working directory: <project>/backend
 ```
 
-The built-in Ollama flow uses the same services directly and keeps web search behind the visible per-conversation toggle. The MCP adapter is intended for an MCP-capable host; Ollama's Python client does not become an MCP client merely because the server is running.
+The built-in Ollama flow uses the same services directly. The MCP adapter is intended for an MCP-capable host; Ollama's Python client does not become an MCP client merely because the server is running.
 
 ## First-time setup
 1. Install Python 3.11, Node.js 20 LTS, Git and Ollama (all free).
