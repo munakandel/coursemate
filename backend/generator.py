@@ -266,6 +266,8 @@ def validate(data, hits, require_file_coverage=False, limit=None, avoid=()):
         if (is_repeat(front, seen_fronts) or is_repeat(front, avoid_keys)
                 or (len(back_key) >= 4 and is_repeat(back_key, seen_backs))):
             continue                       # duplicate, rephrasing (same answer), or removed card
+        if back_key and back_key <= card_key(front):
+            continue                       # the "answer" only repeats the question
         seen_fronts.add(card_key(front))
         seen_backs.add(back_key)
         cards.append({"front": front, "back": trim_answer(c["back"]),

@@ -5,39 +5,41 @@ Teammates have different models installed, so the app lists a catalog of models
 that work with CourseMate, marks which ones this machine's Ollama actually has, and
 lets the student pick one. The choice is saved per machine (app_settings).
 
-Guidance comes from benchmark_models.py: every model ran the same two tasks on a
-laptop CPU (5 cards about a topic; one factual question). Re-run it on new hardware
-or new models and update CATALOG.
+Guidance comes from a benchmark: every model ran the same two tasks on a laptop CPU
+(5 cards about "AI security" from a position paper; "Is A* search optimal?" from a
+lecture). Re-run it on new hardware or new models and update CATALOG.
 """
 import config
 import database as db
 
 SETTING = "llm_model"
 
-# Ordered by recommendation. "speed" is per answer on a laptop CPU (no GPU).
+# Ordered by recommendation. Times are measured on a laptop CPU without a graphics card
+# (benchmark: 5 cards about a topic, plus one factual question); a GPU is ~10x faster.
 CATALOG = [
-    {"name": "qwen2.5:7b", "label": "Qwen 2.5 7B", "tier": "Best quality", "speed": "slow",
-     "ram_gb": 8, "recommended": True,
-     "best_for": "Most reliable cards: follows the requested count and cites correctly. "
-                 "Use it when quality matters more than waiting."},
-    {"name": "llama3.2:3b", "label": "Llama 3.2 3B", "tier": "Balanced", "speed": "medium",
-     "ram_gb": 4,
-     "best_for": "Good everyday default on a laptop. Short, clear cards; sometimes "
-                 "makes fewer cards than asked."},
-    {"name": "llama3.1:8b", "label": "Llama 3.1 8B", "tier": "High quality", "speed": "slow",
-     "ram_gb": 8,
-     "best_for": "Fuller answers than the 3B models; slower than Llama 3.2."},
-    {"name": "gemma2:2b", "label": "Gemma 2 2B", "tier": "Fastest", "speed": "fast",
-     "ram_gb": 3,
-     "best_for": "Quick checks on an older laptop. Weakest at exact counts and citations."},
+    {"name": "qwen2.5:7b", "label": "Qwen 2.5 7B", "tier": "Best quality for the wait", "speed": "slow",
+     "ram_gb": 8, "recommended": True, "time": "~5 min for 5 cards",
+     "best_for": "All cards on-topic, full-sentence answers, correct citations; answered the "
+                 "A* optimality question correctly. The best choice if you can wait."},
+    {"name": "llama3.2:3b", "label": "Llama 3.2 3B", "tier": "Fast default", "speed": "medium",
+     "ram_gb": 4, "time": "~2 min for 5 cards",
+     "best_for": "Twice as fast as the 7B models and fine for simple questions, but some "
+                 "answers are fragments and it sometimes refuses questions it could answer."},
     {"name": "phi4", "label": "Phi-4 14B", "tier": "Highest quality, very slow", "speed": "very slow",
-     "ram_gb": 16,
-     "best_for": "Careful answers to hard questions if you can wait several minutes; "
-                 "needs 16 GB RAM. Better on a GPU."},
+     "ram_gb": 16, "time": "~8 min for 5 cards",
+     "best_for": "The most accurate, complete answers in our test. Needs 16 GB RAM; worth it "
+                 "for a final study set or on a machine with a graphics card."},
+    {"name": "llama3.1:8b", "label": "Llama 3.1 8B", "tier": "Good, terse", "speed": "slow",
+     "ram_gb": 8, "time": "~4 min for 5 cards",
+     "best_for": "Correct facts but short, fragment-like answers. Qwen 2.5 7B writes better "
+                 "cards in about the same time."},
     {"name": "deepseek-r1:7b", "label": "DeepSeek-R1 7B", "tier": "Reasoning model", "speed": "slow",
-     "ram_gb": 8,
-     "best_for": "Built for step-by-step reasoning (maths, proofs). Not a good fit for "
-                 "short flashcards."},
+     "ram_gb": 8, "time": "~5 min for 5 cards",
+     "best_for": "Built for step-by-step maths and logic. For flashcards its answers were "
+                 "vague; prefer Qwen 2.5 7B."},
+    {"name": "gemma2:2b", "label": "Gemma 2 2B", "tier": "Fastest, weakest", "speed": "fast",
+     "ram_gb": 3, "time": "~1 min for 5 cards (expected)",
+     "best_for": "Only for old or low-memory laptops. Expect weaker cards and missed counts."},
 ]
 
 _SPEED_BY_SIZE = [(3, "fast"), (5, "medium"), (10, "slow"), (999, "very slow")]

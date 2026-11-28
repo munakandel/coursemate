@@ -68,7 +68,7 @@ export default function ModelPicker({ onError }) {
             <p className="model-warning">Ollama isn’t running, so installed models can’t be checked. Start it with <code>ollama serve</code>.</p>
           )}
           <p className="model-hint">Bigger models write better cards but are slower on a laptop without a
-            graphics card. Start with the ★ model if your computer has 8 GB of RAM or more,
+            graphics card. Times below are for a laptop without one. Start with the ★ model if your computer has 8 GB of RAM or more,
             otherwise use Llama 3.2 3B.</p>
           <ul>
             {data.models.map((m) => (
@@ -81,7 +81,7 @@ export default function ModelPicker({ onError }) {
                     {m.name === data.selected && <em> · in use</em>}
                   </span>
                   <span className="model-meta">
-                    {m.tier} · {SPEED[m.speed] || m.speed}
+                    {m.tier} · {m.time || SPEED[m.speed] || m.speed}
                     {m.ram_gb ? ` · ${m.ram_gb} GB RAM` : ''}{m.size_gb ? ` · ${m.size_gb} GB download` : ''}
                   </span>
                   <span className="model-best">{m.best_for}</span>
