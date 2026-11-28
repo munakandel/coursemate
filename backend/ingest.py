@@ -99,7 +99,7 @@ def remove_repeated_lines(items, min_share=0.5):
 # reads "Artifcial", "efective", "fying". PyMuPDF cannot recover what the file does not
 # contain, so each unknown word is checked against a vocabulary: if inserting the lost
 # letters after an "f" gives a known word, that word is used.
-_F_WORD = re.compile(r"\b[A-Za-z]*f[A-Za-z]*\b")
+_F_WORD = re.compile(r"\b[A-Za-z]*[fF][A-Za-z]*\b")     # "Fying" at a sentence start too
 _LIGATURE_TAILS = ("i", "f", "l", "fi", "fl")
 _vocabulary = None
 
