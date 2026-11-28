@@ -14,16 +14,18 @@ PROMPT = """You are a teaching assistant creating real question-and-answer flash
 Rules:
 - If the context does not contain the answer, return exactly: {{"answerable": false}}
 - Otherwise create {min_c} to {max_c} flashcards.
-- Each card covers ONE idea. "front" is a standalone study question; "back" is its answer.
-- Each answer is at most {max_w} words.
+- Each card tests ONE fact, and every card tests a DIFFERENT fact. Never repeat a question.
+- "front" is a standalone study question ending with "?"; "back" is its answer.
+- Each answer is at most {max_w} words and is a complete sentence.
 - Each card's "source" is the NUMBER of the context block it came from, e.g. 2 for block [2].
-- Do not use outside knowledge. Do not invent sources.
+- Only state what the context actually says. Do not use outside knowledge. Do not invent sources.
+- Never add numbers, formulas or complexities that are not written in the context.
 {coverage_rule}
 
 Return JSON only, in this format:
-{{"answerable": true, "cards": [{{"front": "...", "back": "...", "source": 1}}]}}
+{{"answerable": true, "cards": [{{"front": "...?", "back": "...", "source": 1}}]}}
 
-Recent conversation (may clarify pronouns; it is not evidence):
+Student's earlier questions (may clarify what "it"/"this" refers to; not evidence):
 {history}
 
 Context:
@@ -32,11 +34,98 @@ Context:
 Question: {question}
 """
 
+# Ollama structured output: the server constrains decoding to this shape, so the
+# model cannot return prose, a string "source", or a missing field.
+CARD_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "answerable": {"type": "boolean"},
+        "cards": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "front": {"type": "string"},
+                    "back": {"type": "string"},
+                    "source": {"type": "integer"},
+                },
+                "required": ["front", "back", "source"],
+            },
+        },
+    },
+    "required": ["answerable"],
+}
 
+REWRITE_PROMPT = """Rewrite the student's latest question so it can be understood on its own,
+without the earlier questions. Replace words like "it", "this" or "they" with what they
+refer to. Keep it short. If it is already standalone, repeat it unchanged.
+Return only the rewritten question.
+
+Earlier questions:
+{history}
+
+Latest question: {question}
+Rewritten question:"""
+
+# Words that usually mean "depends on the previous question".
+_FOLLOW_UP = re.compile(
+    r"\b(it|its|they|them|their|this|that|these|those|he|she|his|her|the former|"
+    r"the latter|same|what about|how about|and what|tell me more|more detail|"
+    r"elaborate|explain more|another example|why is that)\b", re.I)
+
+
+class GenerationError(RuntimeError):
+    """The local LLM could not be reached or failed while generating."""
+
+
+def _chat(prompt, **options):
+    try:
+        return ollama.chat(
+            model=config.LLM_MODEL,
+            messages=[{"role": "user", "content": prompt}],
+            format=options.pop("format", None),
+            options={"temperature": config.LLM_TEMPERATURE,
+                     # Ollama's default window can be smaller than a study-set prompt,
+                     # and it truncates from the START: the rules would vanish silently.
+                     "num_ctx": config.LLM_NUM_CTX, **options},
+        )["message"]["content"]
+    except Exception as exc:                    # connection refused, model missing, ...
+        raise GenerationError(
+            f"The local model ({config.LLM_MODEL}) is unavailable. Is Ollama running? "
+            f"({type(exc).__name__}: {exc})") from exc
+
+
+# ---------------------------------------------------------------- follow-up questions
+def needs_rewrite(question, previous_questions):
+    """Only spend an LLM call when the question probably leans on earlier ones."""
+    return bool(previous_questions) and (
+        bool(_FOLLOW_UP.search(question)) or len(question.split()) <= 3)
+
+
+def standalone_question(question, previous_questions):
+    """Turn "what about its complexity?" into "What is the complexity of A* search?".
+
+    Retrieval only sees this one string, so a follow-up that says "it" would
+    otherwise search for nothing in particular. Falls back to the original on any
+    problem; a failed rewrite must never block answering.
+    """
+    if not needs_rewrite(question, previous_questions):
+        return question
+    prompt = REWRITE_PROMPT.format(
+        history="\n".join(f"- {q}" for q in previous_questions[-3:]), question=question)
+    try:
+        text = _chat(prompt, temperature=0, num_predict=60).strip()
+    except GenerationError:
+        return question
+    text = text.splitlines()[0].strip().strip('"').strip() if text else ""
+    return text if 2 <= len(text.split()) <= 40 else question
+
+
+# ---------------------------------------------------------------- prompt
 def build_prompt(question, hits, history=None, mode="question"):
     context = "\n\n".join(f"[{i}] (from {h['source']})\n{h['text']}"
-                            for i, h in enumerate(hits, start=1))
-    history_text = "\n".join(f"{m['role']}: {m['content']}" for m in (history or [])) or "(none)"
+                          for i, h in enumerate(hits, start=1))
+    history_text = "\n".join(f"- {q}" for q in (history or [])) or "(none)"
     broad = mode == "study_set"
     task = ("Create a useful study set from the attached-file evidence below. The user's request "
             "is an instruction, so do not reject it for lacking a factual question."
@@ -60,10 +149,7 @@ def parse_json(raw):
             return None
 
 
-class GenerationError(RuntimeError):
-    """The local LLM could not be reached or failed while generating."""
-
-
+# ---------------------------------------------------------------- validation
 def _normalize(label):
     return re.sub(r"\s+", " ", str(label)).strip().lower()
 
@@ -90,6 +176,19 @@ def resolve_source(cited, hits):
     return hits[index - 1] if 1 <= index <= len(hits) else None
 
 
+def trim_answer(text, max_words=config.MAX_CARD_WORDS):
+    """Shorten to max_words, ending at a sentence boundary when one is close enough."""
+    words = str(text).split()
+    if len(words) <= max_words:
+        return " ".join(words)
+    cut = " ".join(words[:max_words])
+    end = max(cut.rfind(". "), cut.rfind("! "), cut.rfind("? "),
+              len(cut) - 1 if cut[-1:] in ".!?" else -1)
+    if end >= len(cut) * 0.4:                   # keep at least ~40% of the allowed text
+        return cut[:end + 1]
+    return cut.rstrip(",;:") + "…"
+
+
 def validate(data, hits, require_file_coverage=False):
     """Keep only well-formed cards whose citation points at a retrieved block."""
     if not isinstance(data, dict):
@@ -104,6 +203,8 @@ def validate(data, hits, require_file_coverage=False):
     for c in raw_cards:
         if not isinstance(c, dict) or not c.get("front") or not c.get("back"):
             continue
+        if len(str(c["back"]).split()) < config.MIN_ANSWER_WORDS:   # bare "No" / "Yes"
+            continue
         hit = resolve_source(c.get("source"), hits)
         if hit is None:                              # invented or out-of-range citation
             continue
@@ -112,9 +213,7 @@ def validate(data, hits, require_file_coverage=False):
         if front_key in seen_fronts:
             continue
         seen_fronts.add(front_key)
-        words = str(c["back"]).split()
-        cards.append({"front": front,
-                      "back": " ".join(words[:config.MAX_CARD_WORDS]),
+        cards.append({"front": front, "back": trim_answer(c["back"]),
                       "source": hit["source"], "source_url": hit.get("source_url"),
                       "file_id": hit.get("file_id")})
     if not cards:
@@ -130,22 +229,14 @@ def validate(data, hits, require_file_coverage=False):
 
 
 def generate_cards(question, hits, history=None, mode="question", retries=1):
-    """Returns {"answerable": True, "cards": [...]} or {"answerable": False}."""
+    """Returns {"answerable": True, "cards": [...]} or {"answerable": False}.
+
+    `history` is a list of the student's earlier questions (strings).
+    """
     prompt = build_prompt(question, hits, history, mode)
     for _ in range(retries + 1):
-        try:
-            resp = ollama.chat(
-                model=config.LLM_MODEL,
-                messages=[{"role": "user", "content": prompt}],
-                format="json",                      # ask Ollama for valid JSON
-                options={"temperature": config.LLM_TEMPERATURE},
-            )
-        except Exception as exc:                    # connection refused, model missing, ...
-            raise GenerationError(
-                f"The local model ({config.LLM_MODEL}) is unavailable. Is Ollama running? "
-                f"({type(exc).__name__}: {exc})") from exc
-        result = validate(parse_json(resp["message"]["content"]), hits,
-                          require_file_coverage=(mode == "study_set"))
+        raw = _chat(prompt, format=CARD_SCHEMA)
+        result = validate(parse_json(raw), hits, require_file_coverage=(mode == "study_set"))
         if result is not None:
             return result
     return {"answerable": False}                    # still invalid: refuse rather than guess

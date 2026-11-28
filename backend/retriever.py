@@ -56,7 +56,8 @@ def reset_collection():
 # ---------------------------------------------------------------- write
 def _metadata(file_id, chunk):
     meta = {"file_id": file_id, "filename": chunk["filename"], "location": chunk["location"],
-            "num": chunk["num"], "source": chunk["source"]}
+            "num": chunk["num"], "source": chunk["source"],
+            "asks_only": bool(chunk.get("asks_only", False))}
     if chunk.get("source_url"):             # Chroma metadata values cannot be None
         meta["source_url"] = chunk["source_url"]
     return meta
@@ -84,6 +85,7 @@ def _hit(chunk_id, doc, meta, similarity):
     return {"id": chunk_id, "text": doc, "source": meta["source"],
             "source_url": meta.get("source_url"), "file_id": meta["file_id"],
             "source_type": "web" if meta.get("source_url") else "course",
+            "asks_only": bool(meta.get("asks_only", False)),
             "similarity": similarity}
 
 
@@ -243,6 +245,8 @@ def representative_chunks(file_ids, per_file=config.BROAD_CHUNKS_PER_FILE):
                       key=lambda row: (row[2].get("num", 0), row[2].get("source", "")))
         if not rows:
             continue
+        # Exercise slides that only pose questions make poor study-set evidence.
+        rows = [row for row in rows if not row[2].get("asks_only")] or rows
         count = min(per_file, len(rows))
         # Midpoints of equal document sections avoid title-only and references-only edges.
         indices = [min(len(rows) - 1, int((i + 0.5) * len(rows) / count))

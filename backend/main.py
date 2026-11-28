@@ -267,7 +267,10 @@ def ask(body: Question):
         return {"answerable": False, "question": question, "message": refusal_message,
                 "conversation_id": conversation_id}
 
-    history = db.recent_messages(conversation_id)
+    # Only the student's own questions: assistant lines are "Created 3 flashcards
+    # from ..." and carry nothing the model can use.
+    history = [m["content"] for m in db.recent_messages(conversation_id, limit=20)
+               if m["role"] == "user"][-config.HISTORY_QUESTIONS:]
     db.add_message(conversation_id, "user", question)
     if conversation["title"] == "New conversation":
         db.update_conversation(conversation_id, title=question[:60])
@@ -275,15 +278,21 @@ def ask(body: Question):
 
     file_ids = db.conversation_file_ids(conversation_id)
     study_set_request = study_tasks.is_broad_flashcard_request(question)
+    search_query = question
     if study_set_request:
         hits = retriever.representative_chunks(file_ids)
     else:
-        course_hits = retriever.search(question, file_ids=file_ids)
-        hits = course_hits if retriever.is_relevant(course_hits) else []
+        # "What about its complexity?" -> "What is the complexity of A* search?"
+        search_query = generator.standalone_question(question, history)
+        course_hits = retriever.search(search_query, file_ids=file_ids)
+        # Relevance is judged on everything, but exercise slides that only pose
+        # questions are not handed to the model as evidence (it would answer them).
+        hits = ([h for h in course_hits if not h["asks_only"]]
+                if retriever.is_relevant(course_hits) else [])
     web_error = None
     if allow_web and not study_set_request:
         try:
-            hits.extend(web_search.search(question))
+            hits.extend(web_search.search(search_query))
         except web_search.SearchError as exc:
             web_error = str(exc)
 
@@ -296,7 +305,7 @@ def ask(body: Question):
 
     try:
         result = generator.generate_cards(
-            question, hits, history=history,
+            search_query, hits, history=history,
             mode="study_set" if study_set_request else "question")
     except generator.GenerationError as exc:
         print("Generation failed:", exc)
@@ -313,6 +322,6 @@ def ask(body: Question):
     assistant_text = f"Created {len(result['cards'])} flashcards from " + ", ".join(sources)
     assistant = db.add_message(conversation_id, "assistant", assistant_text, "success")
     cards = db.add_cards(conversation_id, assistant["id"], result["cards"])
-    return {"answerable": True, "question": question, "cards": cards,
-            "message": assistant_text, "conversation_id": conversation_id,
+    return {"answerable": True, "question": question, "search_query": search_query,
+            "cards": cards, "message": assistant_text, "conversation_id": conversation_id,
             "web_searched": allow_web}

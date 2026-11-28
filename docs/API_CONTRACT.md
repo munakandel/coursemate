@@ -40,6 +40,7 @@ Successful response:
   "message": "Created 2 flashcards from Lecture.pdf, page 4",
   "conversation_id": "conv_123",
   "web_searched": false,
+  "search_query": "What makes an A* heuristic admissible?",
   "cards": [
     {
       "id": "c_123",
@@ -56,6 +57,8 @@ Successful response:
 When `allow_web` is true, CourseMate also queries the configured SearXNG instance. Web cards contain a URL in `source_url`. Without relevant course or web evidence, `answerable` is false.
 
 If the local LLM (Ollama) is unreachable the response is `503 {"detail": "..."}`; the question and the error are still saved to the conversation.
+
+`search_query` is the question actually searched: follow-ups such as "Is it optimal?" are rewritten into a standalone question first.
 
 Each card's `source` is always one of the retrieved evidence labels. The model cites evidence by block number and cards citing anything else are dropped.
 

@@ -40,8 +40,11 @@ BROAD_MAX_CHUNKS = 12
 # --- LLM (free, local via Ollama) ---
 LLM_MODEL = "llama3.2:3b"
 LLM_TEMPERATURE = 0.2        # low = more factual, less creative
+LLM_NUM_CTX = 8192           # context window; a 12-chunk study set needs ~4-5k tokens
+HISTORY_QUESTIONS = 4        # earlier student questions given to the model
 MIN_CARDS, MAX_CARDS = 2, 5
 MAX_CARD_WORDS = 60
+MIN_ANSWER_WORDS = 3         # drop bare "Yes"/"No" answers: they teach nothing
 
 # --- Optional local web search (self-hosted SearXNG) ---
 SEARXNG_URL = os.getenv("SEARXNG_URL", "http://127.0.0.1:8080")

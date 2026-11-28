@@ -93,6 +93,18 @@ def remove_repeated_lines(items, min_share=0.5):
     return items
 
 
+def asks_only(text, min_share=0.6):
+    """True for exercise slides that pose questions without answering them.
+
+    "Does A* guarantee the least-cost path? What is its complexity?" is answered on
+    a later slide (or in the lecture). A small model handed this slide as evidence
+    "answers" it from outside knowledge, often wrongly, so these slides are kept
+    for relevance checks but not used as answer evidence.
+    """
+    lines = [line.strip() for line in text.splitlines() if line.strip()][1:]   # skip title
+    return len(lines) >= 2 and sum(line.endswith("?") for line in lines) / len(lines) >= min_share
+
+
 # ---------------------------------------------------------------- chunking
 def split_words(text, size, overlap):
     words = text.split()
@@ -122,7 +134,8 @@ def chunks_from_items(items, name, source_url=None):
         # piece fits inside the embedding model's window.
         for j, piece in enumerate(split_words(text, config.CHUNK_WORDS, config.CHUNK_OVERLAP)):
             chunk = {"text": piece, "filename": name, "location": it["location"],
-                     "num": it["num"], "part": j, "source": f"{name}, {it['location']}"}
+                     "num": it["num"], "part": j, "source": f"{name}, {it['location']}",
+                     "asks_only": asks_only(piece)}
             if source_url:
                 chunk["source_url"] = source_url
             chunks.append(chunk)
