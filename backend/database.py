@@ -25,58 +25,86 @@ def connect():
         con.close()
 
 
+# ---------------------------------------------------------------- schema and migrations
+# The current schema. A brand-new database is created from this directly.
+SCHEMA = """
+    CREATE TABLE conversations (
+        id TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    );
+    CREATE TABLE files (
+        file_id TEXT PRIMARY KEY,
+        filename TEXT NOT NULL,
+        status TEXT NOT NULL,
+        chunks INTEGER NOT NULL DEFAULT 0,
+        origin TEXT NOT NULL DEFAULT 'upload',      -- upload | google_drive | web
+        external_id TEXT,                           -- Drive file id or webpage URL
+        created_at TEXT NOT NULL
+    );
+    CREATE TABLE conversation_files (
+        conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+        file_id TEXT NOT NULL REFERENCES files(file_id) ON DELETE CASCADE,
+        PRIMARY KEY (conversation_id, file_id)
+    );
+    CREATE TABLE messages (
+        id TEXT PRIMARY KEY,
+        conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+        role TEXT NOT NULL,
+        content TEXT NOT NULL,
+        kind TEXT,
+        created_at TEXT NOT NULL
+    );
+    CREATE TABLE flashcards (
+        id TEXT PRIMARY KEY,
+        conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+        message_id TEXT REFERENCES messages(id) ON DELETE SET NULL,
+        front TEXT NOT NULL,
+        back TEXT NOT NULL,
+        source TEXT NOT NULL,
+        source_url TEXT,
+        status TEXT NOT NULL DEFAULT 'unread',
+        created_at TEXT NOT NULL
+    );
+    CREATE TABLE app_settings (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+    );
+    CREATE INDEX idx_messages_conversation ON messages(conversation_id, created_at);
+    CREATE INDEX idx_cards_conversation ON flashcards(conversation_id, created_at);
+"""
+
+
+def _columns(con, table):
+    return {row["name"] for row in con.execute(f"PRAGMA table_info({table})")}
+
+
+def _drop_web_enabled(con):
+    """v1: web search was replaced by webpage sources; the per-conversation toggle is gone."""
+    if "web_enabled" in _columns(con, "conversations"):
+        con.execute("ALTER TABLE conversations DROP COLUMN web_enabled")
+
+
+# Append-only. Each step upgrades a database from version i to i + 1; the version is
+# stored in SQLite's PRAGMA user_version. To change the schema: edit SCHEMA (for new
+# databases) AND append a step here (for existing ones). Steps must be idempotent.
+MIGRATIONS = [
+    _drop_web_enabled,
+]
+
+
 def init_db():
     with connect() as con:
-        con.executescript("""
-            CREATE TABLE IF NOT EXISTS conversations (
-                id TEXT PRIMARY KEY,
-                title TEXT NOT NULL,
-                web_enabled INTEGER NOT NULL DEFAULT 0,
-                created_at TEXT NOT NULL,
-                updated_at TEXT NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS files (
-                file_id TEXT PRIMARY KEY,
-                filename TEXT NOT NULL,
-                status TEXT NOT NULL,
-                chunks INTEGER NOT NULL DEFAULT 0,
-                origin TEXT NOT NULL DEFAULT 'upload',
-                external_id TEXT,
-                created_at TEXT NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS conversation_files (
-                conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
-                file_id TEXT NOT NULL REFERENCES files(file_id) ON DELETE CASCADE,
-                PRIMARY KEY (conversation_id, file_id)
-            );
-            CREATE TABLE IF NOT EXISTS messages (
-                id TEXT PRIMARY KEY,
-                conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
-                role TEXT NOT NULL,
-                content TEXT NOT NULL,
-                kind TEXT,
-                created_at TEXT NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS flashcards (
-                id TEXT PRIMARY KEY,
-                conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
-                message_id TEXT REFERENCES messages(id) ON DELETE SET NULL,
-                front TEXT NOT NULL,
-                back TEXT NOT NULL,
-                source TEXT NOT NULL,
-                source_url TEXT,
-                status TEXT NOT NULL DEFAULT 'unread',
-                created_at TEXT NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS app_settings (
-                key TEXT PRIMARY KEY,
-                value TEXT NOT NULL
-            );
-            CREATE INDEX IF NOT EXISTS idx_messages_conversation
-                ON messages(conversation_id, created_at);
-            CREATE INDEX IF NOT EXISTS idx_cards_conversation
-                ON flashcards(conversation_id, created_at);
-        """)
+        version = con.execute("PRAGMA user_version").fetchone()[0]
+        fresh = con.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' "
+                            "AND name = 'conversations'").fetchone() is None
+        if fresh:
+            con.executescript(SCHEMA)
+        else:
+            for step in MIGRATIONS[version:]:
+                step(con)
+        con.execute(f"PRAGMA user_version = {len(MIGRATIONS)}")
     _migrate_legacy_files()
     ensure_conversation()
 
@@ -92,10 +120,18 @@ def _migrate_legacy_files():
     with connect() as con:
         for item in legacy:
             con.execute(
-                "INSERT OR IGNORE INTO files VALUES (?, ?, ?, ?, 'upload', NULL, ?)",
+                "INSERT OR IGNORE INTO files (file_id, filename, status, chunks, origin, created_at) "
+                "VALUES (?, ?, ?, ?, 'upload', ?)",
                 (item["file_id"], item["filename"], item.get("status", "ready"),
                  item.get("chunks", 0), now()),
             )
+
+
+# ---------------------------------------------------------------- conversations
+def _insert_conversation(con, cid, title):
+    stamp = now()
+    con.execute("INSERT INTO conversations (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)",
+                (cid, title, stamp, stamp))
 
 
 def ensure_conversation(conversation_id=None):
@@ -108,57 +144,47 @@ def ensure_conversation(conversation_id=None):
         if row and conversation_id is None:
             return dict(row)
         cid = conversation_id or "conv_" + uuid.uuid4().hex[:10]
-        stamp = now()
-        con.execute("INSERT INTO conversations VALUES (?, ?, 0, ?, ?)",
-                    (cid, "New conversation", stamp, stamp))
+        _insert_conversation(con, cid, "New conversation")
         if conversation_id is None:
-            con.execute("INSERT OR IGNORE INTO conversation_files SELECT ?, file_id FROM files", (cid,))
+            con.execute("INSERT OR IGNORE INTO conversation_files (conversation_id, file_id) "
+                        "SELECT ?, file_id FROM files", (cid,))
         return dict(con.execute("SELECT * FROM conversations WHERE id = ?", (cid,)).fetchone())
 
 
 def create_conversation(title="New conversation"):
     cid = "conv_" + uuid.uuid4().hex[:10]
-    stamp = now()
     with connect() as con:
-        con.execute("INSERT INTO conversations VALUES (?, ?, 0, ?, ?)", (cid, title, stamp, stamp))
+        _insert_conversation(con, cid, title)
     return get_conversation(cid)
 
 
 def list_conversations():
+    # Correlated subqueries, not two LEFT JOINs: joining messages and flashcards
+    # together multiplies rows (messages x cards) before COUNT(DISTINCT) undoes it.
     with connect() as con:
         rows = con.execute("""
-            SELECT c.*, COUNT(DISTINCT m.id) AS message_count, COUNT(DISTINCT f.id) AS card_count
+            SELECT c.*,
+                   (SELECT COUNT(*) FROM messages m WHERE m.conversation_id = c.id) AS message_count,
+                   (SELECT COUNT(*) FROM flashcards f WHERE f.conversation_id = c.id) AS card_count
             FROM conversations c
-            LEFT JOIN messages m ON m.conversation_id = c.id
-            LEFT JOIN flashcards f ON f.conversation_id = c.id
-            GROUP BY c.id ORDER BY c.updated_at DESC
+            ORDER BY c.updated_at DESC
         """).fetchall()
-    return [_conversation_dict(r) for r in rows]
+    return [dict(r) for r in rows]
 
 
 def get_conversation(conversation_id):
     with connect() as con:
         row = con.execute("SELECT * FROM conversations WHERE id = ?", (conversation_id,)).fetchone()
-    return _conversation_dict(row) if row else None
+    return dict(row) if row else None
 
 
-def _conversation_dict(row):
-    if not row:
-        return None
-    item = dict(row)
-    item["web_enabled"] = bool(item["web_enabled"])
-    return item
-
-
-def update_conversation(conversation_id, *, title=None, web_enabled=None):
-    current = get_conversation(conversation_id)
-    if not current:
+def update_conversation(conversation_id, *, title=None):
+    if not get_conversation(conversation_id):
         return None
     with connect() as con:
-        con.execute("UPDATE conversations SET title = ?, web_enabled = ?, updated_at = ? WHERE id = ?",
-                    (title if title is not None else current["title"],
-                     int(web_enabled if web_enabled is not None else current["web_enabled"]),
-                     now(), conversation_id))
+        if title is not None:
+            con.execute("UPDATE conversations SET title = ?, updated_at = ? WHERE id = ?",
+                        (title, now(), conversation_id))
     return get_conversation(conversation_id)
 
 
@@ -167,6 +193,7 @@ def touch_conversation(conversation_id):
         con.execute("UPDATE conversations SET updated_at = ? WHERE id = ?", (now(), conversation_id))
 
 
+# ---------------------------------------------------------------- files
 def add_file(entry):
     with connect() as con:
         con.execute("""INSERT INTO files
@@ -202,13 +229,14 @@ def delete_file(file_id):
 
 def attach_file(conversation_id, file_id):
     with connect() as con:
-        con.execute("INSERT OR IGNORE INTO conversation_files VALUES (?, ?)", (conversation_id, file_id))
+        con.execute("INSERT OR IGNORE INTO conversation_files (conversation_id, file_id) "
+                    "VALUES (?, ?)", (conversation_id, file_id))
 
 
 def set_conversation_files(conversation_id, file_ids):
     with connect() as con:
         con.execute("DELETE FROM conversation_files WHERE conversation_id = ?", (conversation_id,))
-        con.executemany("INSERT INTO conversation_files VALUES (?, ?)",
+        con.executemany("INSERT INTO conversation_files (conversation_id, file_id) VALUES (?, ?)",
                         [(conversation_id, fid) for fid in file_ids])
     touch_conversation(conversation_id)
 
@@ -220,12 +248,13 @@ def conversation_file_ids(conversation_id):
     return [r["file_id"] for r in rows]
 
 
+# ---------------------------------------------------------------- messages
 def add_message(conversation_id, role, content, kind=None):
     mid = "msg_" + uuid.uuid4().hex[:12]
     stamp = now()
     with connect() as con:
-        con.execute("INSERT INTO messages VALUES (?, ?, ?, ?, ?, ?)",
-                    (mid, conversation_id, role, content, kind, stamp))
+        con.execute("INSERT INTO messages (id, conversation_id, role, content, kind, created_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?)", (mid, conversation_id, role, content, kind, stamp))
     touch_conversation(conversation_id)
     return {"id": mid, "role": role, "text": content, "kind": kind, "created_at": stamp}
 
@@ -245,6 +274,7 @@ def recent_messages(conversation_id, limit=8):
     return [dict(r) for r in reversed(rows)]
 
 
+# ---------------------------------------------------------------- flashcards
 def add_cards(conversation_id, message_id, cards):
     stamp = now()
     saved = []
@@ -254,9 +284,11 @@ def add_cards(conversation_id, message_id, cards):
             item = {"id": cid, "front": card["front"], "back": card["back"],
                     "source": card["source"], "source_url": card.get("source_url"),
                     "status": "unread", "created_at": stamp}
-            con.execute("INSERT INTO flashcards VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                        (cid, conversation_id, message_id, item["front"], item["back"],
-                         item["source"], item["source_url"], item["status"], stamp))
+            con.execute("""INSERT INTO flashcards
+                (id, conversation_id, message_id, front, back, source, source_url, status, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (cid, conversation_id, message_id, item["front"], item["back"],
+                 item["source"], item["source_url"], item["status"], stamp))
             saved.append(item)
     touch_conversation(conversation_id)
     return saved
@@ -289,6 +321,7 @@ def clear_cards(conversation_id):
     return count
 
 
+# ---------------------------------------------------------------- settings
 def get_setting(key):
     with connect() as con:
         row = con.execute("SELECT value FROM app_settings WHERE key = ?", (key,)).fetchone()
