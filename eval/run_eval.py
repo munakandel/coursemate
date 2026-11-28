@@ -37,7 +37,7 @@ for i, r in enumerate(rows, 1):
         "num_cards": len(sources),
         "source_hit": (exp in sources) if (exp and resp["answerable"]) else "",
         "seconds": secs,
-        "cards": " || ".join(f"{c['title']}: {c['content']} [{c['source']}]" for c in resp.get("cards", [])),
+        "cards": " || ".join(f"{c['front']}: {c['back']} [{c['source']}]" for c in resp.get("cards", [])),
     })
     print(f"[{i}/{len(rows)}] {'ANSWER' if resp['answerable'] else 'REFUSE'} ({secs}s) {r['question']}")
 

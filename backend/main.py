@@ -1,24 +1,24 @@
-"""
-CourseMate API (follows docs/API_CONTRACT.md).
-Run:   uvicorn main:app --reload
-Docs:  http://localhost:8000/docs
-"""
-import json
+"""CourseMate FastAPI application."""
 import shutil
 import uuid
 from pathlib import Path
+from typing import Optional
 
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from fastapi.responses import HTMLResponse, JSONResponse
+from pydantic import BaseModel, Field
 
 import config
+import database as db
 import generator
+import google_drive
 import ingest
 import retriever
+import study_tasks
+import web_search
 
-app = FastAPI(title="CourseMate API", version="1.0")
+app = FastAPI(title="CourseMate API", version="2.0")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
@@ -28,96 +28,286 @@ app.add_middleware(
 
 config.UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 config.CHROMA_DIR.mkdir(parents=True, exist_ok=True)
+db.init_db()
 
 
-# ---------------------------------------------------------------- file registry
-def load_files():
-    if config.FILES_DB.exists():
-        return json.loads(config.FILES_DB.read_text())
-    return []
+def require_conversation(conversation_id):
+    conversation = db.get_conversation(conversation_id)
+    if not conversation:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    return conversation
 
 
-def save_files(files):
-    config.FILES_DB.write_text(json.dumps(files, indent=2))
-
-
-def update_file(entry):
-    save_files([entry if f["file_id"] == entry["file_id"] else f for f in load_files()])
-
-
-# ---------------------------------------------------------------- endpoints
 @app.get("/health")
 def health():
-    return {"status": "ok"}
+    return {"status": "ok", "searxng_url": config.SEARXNG_URL}
+
+
+class ConversationCreate(BaseModel):
+    title: str = "New conversation"
+
+
+class ConversationUpdate(BaseModel):
+    title: Optional[str] = None
+    web_enabled: Optional[bool] = None
+
+
+class ConversationFiles(BaseModel):
+    file_ids: list[str] = Field(default_factory=list)
+
+
+@app.get("/conversations")
+def conversations():
+    return {"conversations": db.list_conversations()}
+
+
+@app.post("/conversations")
+def create_conversation(body: ConversationCreate):
+    return db.create_conversation(body.title.strip() or "New conversation")
+
+
+@app.get("/conversations/{conversation_id}")
+def conversation_detail(conversation_id: str):
+    conversation = require_conversation(conversation_id)
+    return {
+        **conversation,
+        "attached_file_ids": db.conversation_file_ids(conversation_id),
+        "messages": db.list_messages(conversation_id),
+        "cards": db.list_cards(conversation_id),
+    }
+
+
+@app.patch("/conversations/{conversation_id}")
+def patch_conversation(conversation_id: str, body: ConversationUpdate):
+    require_conversation(conversation_id)
+    return db.update_conversation(conversation_id, title=body.title, web_enabled=body.web_enabled)
+
+
+@app.put("/conversations/{conversation_id}/files")
+def set_files(conversation_id: str, body: ConversationFiles):
+    require_conversation(conversation_id)
+    existing = {item["file_id"] for item in db.list_files()}
+    if any(file_id not in existing for file_id in body.file_ids):
+        raise HTTPException(status_code=400, detail="One or more files do not exist")
+    db.set_conversation_files(conversation_id, body.file_ids)
+    return {"attached_file_ids": db.conversation_file_ids(conversation_id)}
 
 
 @app.post("/upload")
-def upload(file: UploadFile = File(...)):
+def upload(file: UploadFile = File(...), conversation_id: Optional[str] = Form(None)):
+    if conversation_id:
+        require_conversation(conversation_id)
+    else:
+        conversation_id = db.ensure_conversation()["id"]
+
     name = Path(file.filename or "").name
     if Path(name).suffix.lower() not in config.ALLOWED_EXTENSIONS:
         return JSONResponse(status_code=400, content={"error": "Only PDF and PPTX files are supported."})
 
-    file_id = "f_" + uuid.uuid4().hex[:6]
+    file_id = "f_" + uuid.uuid4().hex[:8]
     saved = config.UPLOAD_DIR / f"{file_id}_{name}"
     with saved.open("wb") as out:
         shutil.copyfileobj(file.file, out)
 
-    entry = {"file_id": file_id, "filename": name, "status": "indexing", "chunks": 0}
-    save_files(load_files() + [entry])
+    entry = {"file_id": file_id, "filename": name, "status": "indexing", "chunks": 0,
+             "origin": "upload"}
+    db.add_file(entry)
+    db.attach_file(conversation_id, file_id)
 
     try:
         chunks = ingest.make_chunks(saved)
-        for c in chunks:  # show the original file name in sources, not the saved name
-            c["filename"] = name
-            c["source"] = f"{name}, {c['location']}"
+        for chunk in chunks:
+            chunk["filename"] = name
+            chunk["source"] = f"{name}, {chunk['location']}"
         entry["chunks"] = retriever.add_chunks(file_id, chunks)
         entry["status"] = "ready" if entry["chunks"] else "error"
-    except Exception as e:
-        print("Upload failed:", repr(e))
+    except Exception as exc:
+        print("Upload failed:", repr(exc))
         entry["status"] = "error"
-    update_file(entry)
+    db.update_file(entry)
 
     if entry["status"] == "error":
         return JSONResponse(status_code=400, content={
             "error": "Could not read any text from this file (is it a scanned PDF?).", **entry})
-    return entry
+    return db.get_file(file_id)
 
 
 @app.get("/files")
 def list_files():
-    return {"files": load_files()}
+    return {"files": db.list_files()}
 
 
 @app.delete("/files/{file_id}")
 def delete_file(file_id: str):
-    files = load_files()
-    if not any(f["file_id"] == file_id for f in files):
+    if not db.get_file(file_id):
         raise HTTPException(status_code=404, detail="File not found")
     retriever.delete_file_chunks(file_id)
-    for p in config.UPLOAD_DIR.glob(f"{file_id}_*"):
-        p.unlink()
-    save_files([f for f in files if f["file_id"] != file_id])
+    for path in config.UPLOAD_DIR.glob(f"{file_id}_*"):
+        path.unlink()
+    db.delete_file(file_id)
     return {"deleted": file_id}
+
+
+# ---------------------------------------------------------------- Google Drive (optional)
+class DriveImport(BaseModel):
+    conversation_id: str
+    file_id: str
+
+
+@app.get("/google/status")
+def google_status():
+    return google_drive.status()
+
+
+@app.get("/google/connect")
+def google_connect():
+    try:
+        return {"authorization_url": google_drive.authorization_url()}
+    except google_drive.DriveError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/google/callback", response_class=HTMLResponse)
+def google_callback(code: str, state: str):
+    try:
+        google_drive.finish_authorization(code, state)
+    except google_drive.DriveError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return """<!doctype html><html><body style="font-family:system-ui;padding:2rem">
+        <h2>Google Drive connected</h2><p>You can close this window and return to CourseMate.</p>
+        <script>window.opener && window.opener.postMessage('coursemate-google-connected', '*');</script>
+        </body></html>"""
+
+
+@app.get("/google/files")
+def google_files(q: str = ""):
+    try:
+        return {"files": google_drive.list_files(q)}
+    except google_drive.DriveError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/google/import")
+def google_import(body: DriveImport):
+    require_conversation(body.conversation_id)
+    try:
+        name, content = google_drive.download_file(body.file_id)
+    except google_drive.DriveError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    file_id = "f_" + uuid.uuid4().hex[:8]
+    saved = config.UPLOAD_DIR / f"{file_id}_{name}"
+    saved.write_bytes(content)
+    entry = {"file_id": file_id, "filename": name, "status": "indexing", "chunks": 0,
+             "origin": "google_drive", "external_id": body.file_id}
+    db.add_file(entry)
+    db.attach_file(body.conversation_id, file_id)
+    try:
+        chunks = ingest.make_chunks(saved)
+        for chunk in chunks:
+            chunk["filename"] = name
+            chunk["source"] = f"{name}, {chunk['location']}"
+        entry["chunks"] = retriever.add_chunks(file_id, chunks)
+        entry["status"] = "ready" if entry["chunks"] else "error"
+    except Exception as exc:
+        print("Google Drive import failed:", repr(exc))
+        entry["status"] = "error"
+    db.update_file(entry)
+    if entry["status"] == "error":
+        raise HTTPException(status_code=400, detail="Could not read text from the selected Drive file")
+    return db.get_file(file_id)
+
+
+@app.delete("/google/connection")
+def google_disconnect():
+    google_drive.disconnect()
+    return {"connected": False}
+
+
+class CardUpdate(BaseModel):
+    status: str
+
+
+@app.get("/flashcards")
+def flashcards(conversation_id: Optional[str] = None):
+    if conversation_id:
+        require_conversation(conversation_id)
+    return {"cards": db.list_cards(conversation_id)}
+
+
+@app.patch("/flashcards/{card_id}")
+def patch_card(card_id: str, body: CardUpdate):
+    if body.status not in {"unread", "done"}:
+        raise HTTPException(status_code=400, detail="status must be 'unread' or 'done'")
+    card = db.update_card_status(card_id, body.status)
+    if not card:
+        raise HTTPException(status_code=404, detail="Flashcard not found")
+    return card
+
+
+@app.delete("/conversations/{conversation_id}/flashcards")
+def clear_flashcards(conversation_id: str):
+    require_conversation(conversation_id)
+    return {"deleted": db.clear_cards(conversation_id)}
 
 
 class Question(BaseModel):
     question: str
+    conversation_id: Optional[str] = None
+    allow_web: Optional[bool] = None
 
 
 @app.post("/ask")
-def ask(q: Question):
-    question = q.question.strip()
-    refusal = {"answerable": False, "question": question, "message": config.REFUSAL_MESSAGE}
+def ask(body: Question):
+    conversation = (require_conversation(body.conversation_id) if body.conversation_id
+                    else db.ensure_conversation())
+    conversation_id = conversation["id"]
+    question = body.question.strip()
+    allow_web = conversation["web_enabled"] if body.allow_web is None else body.allow_web
+    refusal_message = config.REFUSAL_MESSAGE
     if not question:
-        return refusal
+        return {"answerable": False, "question": question, "message": refusal_message,
+                "conversation_id": conversation_id}
 
-    hits = retriever.search(question)
-    if not retriever.is_relevant(hits):          # Layer 1: similarity threshold
-        return refusal
+    history = db.recent_messages(conversation_id)
+    db.add_message(conversation_id, "user", question)
+    if conversation["title"] == "New conversation":
+        db.update_conversation(conversation_id, title=question[:60])
+    db.update_conversation(conversation_id, web_enabled=allow_web)
 
-    result = generator.generate_cards(question, hits)
-    if not result["answerable"]:                 # Layer 2: LLM finds no answer in the context
-        return refusal
+    file_ids = db.conversation_file_ids(conversation_id)
+    study_set_request = study_tasks.is_broad_flashcard_request(question)
+    if study_set_request:
+        hits = retriever.representative_chunks(file_ids)
+    else:
+        course_hits = retriever.search(question, file_ids=file_ids)
+        hits = course_hits if retriever.is_relevant(course_hits) else []
+    web_error = None
+    if allow_web and not study_set_request:
+        try:
+            hits.extend(web_search.search(question))
+        except web_search.SearchError as exc:
+            web_error = str(exc)
 
-    cards = [{"id": "c_" + uuid.uuid4().hex[:8], **c} for c in result["cards"]]
-    return {"answerable": True, "question": question, "cards": cards}
+    if not hits:
+        message = ("Web search is unavailable. Start SearXNG and try again."
+                   if allow_web and web_error else refusal_message)
+        db.add_message(conversation_id, "assistant", message, "error" if web_error else "refusal")
+        return {"answerable": False, "question": question, "message": message,
+                "conversation_id": conversation_id, "web_error": web_error}
+
+    result = generator.generate_cards(
+        question, hits, history=history,
+        mode="study_set" if study_set_request else "question")
+    if not result["answerable"]:
+        db.add_message(conversation_id, "assistant", refusal_message, "refusal")
+        return {"answerable": False, "question": question, "message": refusal_message,
+                "conversation_id": conversation_id}
+
+    sources = sorted({card["source"] for card in result["cards"]})
+    assistant_text = f"Created {len(result['cards'])} flashcards from " + ", ".join(sources)
+    assistant = db.add_message(conversation_id, "assistant", assistant_text, "success")
+    cards = db.add_cards(conversation_id, assistant["id"], result["cards"])
+    return {"answerable": True, "question": question, "cards": cards,
+            "message": assistant_text, "conversation_id": conversation_id,
+            "web_searched": allow_web}
