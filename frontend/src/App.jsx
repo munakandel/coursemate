@@ -116,6 +116,26 @@ export default function App() {
       setLoading(false)
     }
   }
+  // "More cards": ask the same question again, telling the backend which cards we already have.
+  const handleMore = async (question) => {
+    const have = cards.filter((c) => c.question === question).map((c) => `${c.title}: ${c.content}`)
+    setLoading(true)
+    try {
+      const res = await askQuestion(question, have)
+      if (res.answerable) {
+        const newCards = res.cards.map((c) => ({ ...c, question, status: 'unread' }))
+        setCards((prev) => [...prev, ...newCards])
+        setFocusId(newCards[0].id)
+        say('bot', `${newCards.length} more flashcards for "${question}".`, 'success')
+      } else {
+        say('bot', res.message, 'refusal')
+      }
+    } catch (e) {
+      say('bot', e.message, 'error')
+    } finally {
+      setLoading(false)
+    }
+  }
 
   const toggleDone = (id) =>
     setCards((prev) => prev.map((c) => (c.id === id ? { ...c, status: c.status === 'done' ? 'unread' : 'done' } : c)))
@@ -138,8 +158,14 @@ export default function App() {
 
       <main className={`layout show-${tab}`}>
         <FilesPanel files={files} onUpload={handleUpload} onDelete={handleDelete} />
-        <FlashcardDeck cards={cards} focusId={focusId} onToggleDone={toggleDone} onClear={() => setCards([])} />
-        <ChatPanel messages={messages} loading={loading} onAsk={handleAsk} onClear={() => setMessages([])} />
+        <FlashcardDeck
+          cards={cards}
+          focusId={focusId}
+          loading={loading}
+          onMore={handleMore}
+          onToggleDone={toggleDone}
+          onClear={() => setCards([])}
+        />        <ChatPanel messages={messages} loading={loading} onAsk={handleAsk} onClear={() => setMessages([])} />
       </main>
       <div className="toasts" aria-live="polite">
         {toasts.map((t) => (

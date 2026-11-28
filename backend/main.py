@@ -176,6 +176,7 @@ def delete_file(file_id: str):
 
 class Question(BaseModel):
     question: str
+    exclude: list[str] = []     # "more cards": cards the student already has ("title: content")
 
 
 @app.post("/ask")
@@ -185,13 +186,19 @@ def ask(q: Question):
     if not question:
         return refusal
 
-    hits = retriever.search(question)
+    more = bool(q.exclude)
+    hits = retriever.search(question, k=config.MORE_TOP_K if more else config.TOP_K)
     if not retriever.is_relevant(hits):          # Layer 1: similarity threshold
         return refusal
 
-    result = generator.generate_cards(question, hits)
+    result = generator.generate_cards(question, hits, exclude=q.exclude)
+    if more and result["answerable"]:            # drop any card whose title the student already has
+        have = {c.split(":")[0].strip().lower() for c in q.exclude}
+        result["cards"] = [c for c in result["cards"] if c["title"].strip().lower() not in have]
+        result["cards"] = result["cards"][:config.MORE_MAX_CARDS]           
+        result["answerable"] = bool(result["cards"])
     if not result["answerable"]:                 # Layer 2: LLM finds no answer in the context
-        return refusal
+        return {**refusal, "message": config.NO_MORE_MESSAGE} if more else refusal
 
     file_ids = {h["source"]: h["file_id"] for h in hits}   # which file each source came from
     cards = [{"id": "c_" + uuid.uuid4().hex[:8], **c, "file_id": file_ids.get(c["source"])}

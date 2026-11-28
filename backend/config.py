@@ -32,3 +32,9 @@ MAX_CARD_WORDS = 60
 
 REFUSAL_MESSAGE = ("I can't give an answer. You need to upload content "
                    "related to this question.")
+
+
+# --- "More cards" button ---
+MORE_TOP_K = 10              # look at more chunks, so there is new material
+MORE_MIN_CARDS, MORE_MAX_CARDS = 2, 3
+NO_MORE_MESSAGE = "No new flashcards: the uploaded files don't say more about this question."

@@ -22,15 +22,26 @@ Return JSON only, in this format:
 
 Context:
 {context}
-
+{already}
 Question: {question}
 """
 
+ALREADY = """
+The student already has these flashcards. Do NOT repeat their points; cover different
+points from the context. If the context has nothing new, return exactly: {{"answerable": false}}
+{cards}
+"""
 
-def build_prompt(question, hits):
+
+def build_prompt(question, hits, exclude=None):
     context = "\n\n".join(f"[Source: {h['source']}]\n{h['text']}" for h in hits)
-    return PROMPT.format(min_c=config.MIN_CARDS, max_c=config.MAX_CARDS,
-                         max_w=config.MAX_CARD_WORDS, context=context, question=question)
+    min_c, max_c = config.MIN_CARDS, config.MAX_CARDS
+    already = ""
+    if exclude:                                    # "more cards": list what the student already has
+        min_c, max_c = config.MORE_MIN_CARDS, config.MORE_MAX_CARDS
+        already = ALREADY.format(cards="\n".join(f"- {c}" for c in exclude))
+    return PROMPT.format(min_c=min_c, max_c=max_c, max_w=config.MAX_CARD_WORDS,
+                         context=context, already=already, question=question)
 
 
 def parse_json(raw):
@@ -71,9 +82,10 @@ def validate(data, hits):
     return {"answerable": True, "cards": cards[:config.MAX_CARDS]}
 
 
-def generate_cards(question, hits, retries=1):
-    """Returns {"answerable": True, "cards": [...]} or {"answerable": False}."""
-    prompt = build_prompt(question, hits)
+def generate_cards(question, hits, retries=1, exclude=None):
+    """Returns {"answerable": True, "cards": [...]} or {"answerable": False}.
+    exclude: cards the student already has ("title: content"), so new cards don't repeat them."""
+    prompt = build_prompt(question, hits, exclude)
     for _ in range(retries + 1):
         resp = ollama.chat(
             model=config.LLM_MODEL,

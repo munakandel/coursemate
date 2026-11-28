@@ -6,7 +6,7 @@ import 'swiper/css/navigation'
 import 'swiper/css/pagination'
 import { sourceUrl } from '../api'
 
-export default function FlashcardDeck({ cards, focusId, onToggleDone, onClear }) {
+export default function FlashcardDeck({ cards, focusId, loading, onMore, onToggleDone, onClear }) {
   const [showDone, setShowDone] = useState(false)
   const swiperRef = useRef(null)
 
@@ -20,6 +20,9 @@ export default function FlashcardDeck({ cards, focusId, onToggleDone, onClear })
     if (idx >= 0) swiperRef.current.slideTo(idx)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusId])
+
+  // True for the last card of each question, where the "More cards" button goes.
+  const isLastForQuestion = (card, i) => visible.findLastIndex((c) => c.question === card.question) === i
 
   const crossOff = (card) => {
     onToggleDone(card.id)
@@ -66,7 +69,7 @@ export default function FlashcardDeck({ cards, focusId, onToggleDone, onClear })
             slidesPerView={1}
             className="deck-swiper"
           >
-            {visible.map((card) => (
+            {visible.map((card, i) => (
               <SwiperSlide key={card.id}>
                 <article className={`flashcard ${card.status === 'done' ? 'done' : ''}`}>
                   <button
@@ -80,22 +83,34 @@ export default function FlashcardDeck({ cards, focusId, onToggleDone, onClear })
                   <span className="card-question">Q: {card.question}</span>
                   <h3 className="card-title">{card.title}</h3>
                   <p className="card-content">{card.content}</p>
-                  {sourceUrl(card) ? (
-                    <a
-                      className="card-source"
-                      href={sourceUrl(card)}
-                      target="_blank"
-                      rel="noreferrer"
-                      title={card.source.includes('slide') ? 'Download the slides' : 'Open this page'}
-                    >
-                      📄 {card.source} ↗
-                    </a>
-                  ) : (
-                    <span className="card-source">
-                      📄 {card.source}
-                      {card.sourceDeleted && <span className="source-deleted"> · file deleted</span>}
-                    </span>
-                  )}
+                  <div className="card-footer">
+                    {sourceUrl(card) ? (
+                      <a
+                        className="card-source"
+                        href={sourceUrl(card)}
+                        target="_blank"
+                        rel="noreferrer"
+                        title={card.source.includes('slide') ? 'Download the slides' : 'Open this page'}
+                      >
+                        📄 {card.source} ↗
+                      </a>
+                    ) : (
+                      <span className="card-source">
+                        📄 {card.source}
+                        {card.sourceDeleted && <span className="source-deleted"> · file deleted</span>}
+                      </span>
+                    )}
+                    {isLastForQuestion(card, i) && (
+                      <button
+                        className="more-btn"
+                        onClick={() => onMore(card.question)}
+                        disabled={loading}
+                        title="Make more flashcards for this question"
+                      >
+                        {loading ? 'Working…' : '＋ More cards'}
+                      </button>
+                    )}
+                  </div>
                   {card.status === 'done' && <span className="done-stamp">Read</span>}
                 </article>
               </SwiperSlide>

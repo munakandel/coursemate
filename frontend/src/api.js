@@ -52,7 +52,8 @@ export async function deleteFile(fileId) {
   return request(`/files/${fileId}`, { method: 'DELETE' })
 }
 
-export async function askQuestion(question) {
+// exclude = cards the user already has for this question ("title: content"), for "More cards"
+export async function askQuestion(question, exclude = []) {
   if (USE_MOCK) {
     await wait(1000)
     const known = /a\*|search|heuristic/i.test(question)
