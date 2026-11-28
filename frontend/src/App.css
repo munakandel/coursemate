@@ -76,14 +76,7 @@ a.file-name:hover { text-decoration: underline; }
 .drive-actions small { color: var(--muted); font-size: 11px; }
 .drive-btn { border: 1px solid #4b72c2; color: #315aa9; background: #eef4ff; padding: 8px 10px; border-radius: 9px; cursor: pointer; font-weight: 600; font-size: 13px; }
 .drive-btn:disabled { opacity: 0.5; cursor: default; }
-.drive-browser { position: relative; border: 1px solid var(--line); background: #fff; border-radius: 10px; padding: 9px; margin-bottom: 8px; }
-.drive-browser form { display: flex; gap: 5px; padding-right: 25px; }
-.drive-browser input { min-width: 0; flex: 1; border: 1px solid var(--line); border-radius: 7px; padding: 6px 8px; }
-.drive-browser form button, .drive-result button { border: 0; border-radius: 7px; background: #315aa9; color: white; padding: 5px 8px; cursor: pointer; }
 .drive-close { position: absolute; right: 5px; top: 5px; border: 0; background: none; cursor: pointer; font-size: 18px; color: var(--muted); }
-.drive-results { max-height: 130px; overflow-y: auto; margin-top: 7px; display: flex; flex-direction: column; gap: 5px; }
-.drive-result { display: flex; gap: 6px; align-items: center; font-size: 12px; }
-.drive-result span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* ---------- deck ---------- */
 .deck-header { display: flex; justify-content: space-between; align-items: baseline; }

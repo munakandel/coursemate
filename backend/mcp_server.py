@@ -3,7 +3,6 @@ from fastapi import HTTPException
 from mcp.server import MCPServer
 
 import database as db
-import google_drive
 import retriever
 
 mcp = MCPServer("CourseMate")
@@ -45,19 +44,6 @@ def add_webpage(url: str, conversation_id: str) -> dict:
     from main import add_webpage as add, require_conversation
     _api(require_conversation, conversation_id)
     return _api(add, conversation_id, url)
-
-
-@mcp.tool()
-def list_google_drive_files(query: str = "") -> list[dict]:
-    """List supported files after the user connects Google Drive in CourseMate."""
-    return google_drive.list_files(query)
-
-
-@mcp.tool()
-def import_google_drive_file(file_id: str, conversation_id: str) -> dict:
-    """Import a user-selected Google Drive file into a CourseMate conversation."""
-    from main import DriveImport, google_import
-    return _api(google_import, DriveImport(file_id=file_id, conversation_id=conversation_id))
 
 
 if __name__ == "__main__":

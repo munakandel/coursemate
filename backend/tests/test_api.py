@@ -247,3 +247,91 @@ def test_settings_round_trip_and_drive_status(client):
     assert db.get_setting("test_key") is None
     # Google Drive status reads its token through the settings table.
     assert client.get("/google/status").status_code == 200
+
+
+def test_switching_embedding_model_reindexes_on_start(client, lecture, monkeypatch):
+    import reindex
+    import retriever
+    # Each model has its own index, so switching starts empty...
+    monkeypatch.setattr(config, "EMBED_MODEL", "all-MiniLM-L6-v2")
+    monkeypatch.setattr(config, "EMBED_QUERY_PREFIX", "")
+    monkeypatch.setattr(retriever, "_model", None)
+    monkeypatch.setattr(retriever, "_collection", None)
+    assert lecture["file_id"] not in retriever.indexed_file_ids([lecture["file_id"]])
+    # ...and the startup check fills it from the stored upload.
+    assert reindex.index_missing() >= 1
+    assert lecture["file_id"] in retriever.indexed_file_ids([lecture["file_id"]])
+    assert retriever.search("A* path cost heuristic", file_ids=[lecture["file_id"]])
+    assert reindex.index_missing() == 0                      # nothing left to do
+
+
+def test_google_status_reports_what_is_missing(client, monkeypatch, tmp_path):
+    import google_drive
+    monkeypatch.setattr(config, "google_client_file", lambda: None)
+    monkeypatch.setattr(config, "GOOGLE_API_KEY", "")
+    status = client.get("/google/status").json()
+    assert status["configured"] is False and len(status["missing"]) == 2
+
+    client_json = tmp_path / "client_secret_123.json"
+    client_json.write_text('{"web": {"client_id": "11845583956-abc.apps.googleusercontent.com", '
+                           '"client_secret": "never-sent"}}', encoding="utf-8")
+    monkeypatch.setattr(config, "google_client_file", lambda: client_json)
+    monkeypatch.setattr(config, "GOOGLE_API_KEY", "browser-key")
+    status = client.get("/google/status").json()
+    assert status["configured"] and status["app_id"] == "11845583956"
+    assert status["scope"].endswith("/drive.file")                  # only picked files
+    assert "never-sent" not in str(status)                          # the secret is not exposed
+    assert google_drive.SCOPE == status["scope"]
+
+
+def test_google_import_downloads_the_picked_file_with_the_browser_token(client, conversation, monkeypatch):
+    import google_drive
+    seen = {}
+
+    def fake_download(file_id, token):
+        seen.update(file_id=file_id, token=token)
+        return "Search lecture.pdf", make_pdf(LECTURE)
+    monkeypatch.setattr(google_drive, "download_file", fake_download)
+    response = client.post("/google/import", json={"conversation_id": conversation,
+                                                   "file_id": "drive123", "access_token": "ya29.token"})
+    assert response.status_code == 200, response.text
+    assert seen == {"file_id": "drive123", "token": "ya29.token"}
+    assert response.json()["origin"] == "google_drive" and response.json()["chunks"] == 2
+
+    def refused(file_id, token):
+        raise google_drive.DriveError("Google refused access to that file.")
+    monkeypatch.setattr(google_drive, "download_file", refused)
+    response = client.post("/google/import", json={"conversation_id": conversation,
+                                                   "file_id": "drive123", "access_token": "expired"})
+    assert response.status_code == 400 and "refused" in response.json()["detail"]
+
+
+def test_env_file_values_load_without_overriding_real_environment(tmp_path, monkeypatch):
+    env = tmp_path / ".env"
+    env.write_text('# comment\nCM_TEST_A="from file"\nCM_TEST_B=from file\n', encoding="utf-8")
+    monkeypatch.delenv("CM_TEST_A", raising=False)
+    monkeypatch.setenv("CM_TEST_B", "from shell")
+    config._load_env_file(env)
+    import os
+    assert os.environ["CM_TEST_A"] == "from file" and os.environ["CM_TEST_B"] == "from shell"
+    monkeypatch.delenv("CM_TEST_A")
+
+
+def test_drive_download_exports_google_docs_and_downloads_pdfs(monkeypatch):
+    import json as _json
+    import google_drive
+    calls = []
+
+    def fake_get(url, token, limit=None):
+        calls.append((url, token))
+        if "fields=" in url:
+            mime = "application/vnd.google-apps.document" if "doc1" in url else "application/pdf"
+            return _json.dumps({"id": "x", "name": "Week 3 notes", "mimeType": mime}).encode()
+        return b"%PDF-1.7 ..."
+    monkeypatch.setattr(google_drive, "_get", fake_get)
+    assert google_drive.download_file("doc1", "tok") == ("Week 3 notes.pdf", b"%PDF-1.7 ...")
+    assert "/doc1/export?mimeType=application%2Fpdf" in calls[1][0]
+    google_drive.download_file("pdf1", "tok")
+    assert "alt=media" in calls[3][0] and all(token == "tok" for _, token in calls)
+    with pytest.raises(google_drive.DriveError):
+        google_drive.download_file("pdf1", "")

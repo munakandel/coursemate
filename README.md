@@ -21,7 +21,8 @@ coursemate/
 │   ├── check_setup.py          verifies your installation
 │   ├── tests/                  pytest suite
 │   ├── requirements.txt        core packages
-│   ├── requirements-optional.txt   Google Drive + MCP
+│   ├── models.py               which Ollama model writes the cards (catalog + picker)
+│   ├── requirements-optional.txt   MCP server
 │   └── requirements-dev.txt    pytest
 ├── frontend/                   React + Vite + Swiper
 │   ├── src/                    app code
@@ -56,7 +57,7 @@ Open http://localhost:5173, start a conversation, attach files from `demo_files/
 
 ## First-time setup
 1. Install Python 3.11, Node.js 20 LTS, Git and Ollama (all free).
-2. `ollama pull llama3.2:3b`
+2. `ollama pull llama3.2:3b` (and optionally `ollama pull qwen2.5:7b` for better cards; see *Choosing a model*)
 3. Backend environment:
    ```bash
    cd backend
@@ -64,7 +65,7 @@ Open http://localhost:5173, start a conversation, attach files from `demo_files/
    venv\Scripts\activate            # Mac: source venv/bin/activate
    pip install torch --index-url https://download.pytorch.org/whl/cpu
    pip install -r requirements.txt
-   pip install -r requirements-optional.txt   # only for Google Drive / MCP
+   pip install -r requirements-optional.txt   # only for the MCP server
    python check_setup.py            # should print 7/7
    ```
 
@@ -72,20 +73,52 @@ See the CourseMate Build Guide (Word) for full step-by-step instructions.
 
 ## How answers are found
 
-1. **Ingest.** PDF pages and PPTX slides are cleaned and split into chunks of about 180 words, which fits the embedding model's 256-token window. Cleaning removes headers and footers and normalises math look-alike characters, so `A∗` becomes `A*`.
-2. **Retrieve.** Hybrid search runs over the files attached to the conversation: vector similarity (`all-MiniLM-L6-v2`) and BM25 keyword scores are combined with Reciprocal Rank Fusion. Slide build-ups (page 29 = page 28 + one bullet) are merged so the top 5 results are distinct.
+1. **Ingest.** PDF pages and PPTX slides are cleaned and split into chunks of about 180 words, which fits the embedding model's window. Cleaning removes headers and footers and normalises math look-alike characters, so `A∗` becomes `A*`.
+2. **Retrieve.** Hybrid search runs over the files attached to the conversation: vector similarity (`BAAI/bge-small-en-v1.5`) and BM25 keyword scores are combined with Reciprocal Rank Fusion. Slide build-ups (page 29 = page 28 + one bullet) are merged so the top 5 results are distinct.
 3. **Refuse or answer.** If the best similarity is below `RELEVANCE_THRESHOLD`, CourseMate refuses. Exercise slides that only pose questions are never used as evidence.
-4. **Generate.** `llama3.2:3b` writes 2–5 cards as schema-constrained JSON, citing the numbered evidence block. Cards citing anything that wasn't retrieved are dropped.
+4. **Generate.** The model chosen in the top bar (default `llama3.2:3b`) writes 2–5 cards, or exactly the number asked for, as schema-constrained JSON, citing the numbered evidence block. Cards citing anything that wasn't retrieved are dropped.
 
 Follow-up questions are rewritten into standalone questions ("Is it optimal?" becomes "Is A* search optimal?") before searching.
 
-After changing chunking or the embedding model in `config.py`, rebuild the index from the stored files, then re-tune the threshold:
+After changing chunking or cleaning in `ingest.py`, rebuild the index from the stored files:
 
 ```bash
 cd backend
 python reindex.py
-python ../eval/tune_threshold.py
 ```
+
+### Embedding model
+
+The default is `BAAI/bge-small-en-v1.5` (downloaded automatically, ~130 MB, on first start). Each embedding model has its own index and its own tuned settings in `config.EMBEDDING_PROFILES`; switching models (edit `EMBED_MODEL`, or set `COURSEMATE_EMBED_MODEL=all-MiniLM-L6-v2`) needs no manual step, because stored files are re-indexed for the new model when the backend starts.
+
+To compare models and re-tune a refusal threshold on the demo lectures:
+
+```bash
+cd backend
+python ../eval/compare_embeddings.py all-MiniLM-L6-v2 BAAI/bge-small-en-v1.5
+```
+
+On `eval/demo_questions.csv` (22 in-content, 12 off-topic questions):
+
+| model | right lecture first | in top 5 | off-topic max / in-content min |
+|---|---|---|---|
+| bge-small-en-v1.5 (+ query prefix) | 22/22 | 22/22 | 0.604 / 0.658 (threshold 0.63) |
+| all-MiniLM-L6-v2 | 21/22 | 22/22 | 0.325 / 0.467 (threshold 0.35) |
+
+bge ranks slightly better; MiniLM leaves a wider gap between answerable and off-topic questions, so its refusals are more forgiving on unfamiliar material. Re-run the comparison on your own course files when you can.
+
+## Choosing a model
+
+The **Model** menu in the top bar lists the Ollama models CourseMate knows, marks the ones installed on this computer (others are greyed out with the `ollama pull` command to get them), and saves the choice per computer. **Which model?** explains the trade-offs, measured on a laptop CPU for 5 cards:
+
+| model | time | result |
+|---|---|---|
+| `qwen2.5:7b` ★ | ~5 min | all cards on-topic, full sentences, correct |
+| `llama3.2:3b` (default) | ~2 min | fast; some fragment answers, occasional refusals |
+| `phi4` (14B) | ~8 min | most accurate; needs 16 GB RAM |
+| `llama3.1:8b` | ~4 min | correct but terse |
+| `deepseek-r1:7b` | ~5 min | reasoning model; vague for flashcards |
+| `gemma2:2b` | fastest | for old laptops; weakest |
 
 ## Webpages as sources
 
@@ -105,23 +138,26 @@ The tests use temporary folders and a mocked LLM, so they never touch `backend/d
 
 ## Optional Google Drive import
 
-Google Drive is connected directly through its OAuth and Drive APIs. You don't need it for local uploads or webpages.
+Students pick **one file** in Google's own picker; CourseMate gets access to that file only (scope `drive.file`), downloads it once and indexes it like an upload. No CourseMate login is needed, nothing is stored, and the app can never browse the rest of their Drive. Google Docs are exported to PDF and Google Slides to PPTX.
 
-1. In Google Cloud Console, enable the Google Drive API and create an OAuth client of type **Web application**.
-2. Add `http://127.0.0.1:8000/google/callback` as an authorized redirect URI.
-3. Download the OAuth client JSON as `backend/client_secret.json`. This file is ignored by Git.
-4. Run `pip install -r requirements-optional.txt` and restart FastAPI.
-5. Use **Connect Google Drive** in the CourseMate library panel, then import a PDF, PPTX, Google Doc, or Google Slides file.
+One-time setup in [Google Cloud Console](https://console.cloud.google.com/) (free):
 
-The local file browser requests read-only Drive access so it can list files. Native Docs export to PDF and Slides export to PPTX before entering the normal CourseMate ingestion pipeline. For a public multi-user deployment, replace the broad read-only browser with Google Picker and the narrower `drive.file` scope, and encrypt stored refresh tokens.
+1. In the project, enable the **Google Picker API** and the **Google Drive API** (APIs & Services → Library).
+2. **OAuth consent screen**: user type *External*, scope `.../auth/drive.file`; while in *Testing*, add each teammate's Google account under *Test users*.
+3. **Credentials → OAuth client ID**, type *Web application*, with authorized JavaScript origins `http://localhost:5173` and `http://127.0.0.1:5173` (no redirect URI needed). Download the JSON into `backend/` (any `client_secret*.json` name; it is git-ignored). Only the client ID is used; browser apps don't use the secret.
+4. **Credentials → API key**, restricted to the *Google Picker API* and to websites `http://localhost:5173/*` and `http://127.0.0.1:5173/*`. Put it in `backend/.env` (git-ignored):
+   ```
+   GOOGLE_API_KEY=your-key
+   ```
+5. Restart the backend. **Add from Google Drive** in the library panel becomes active; until then it says what is missing.
+
+To let anyone (not just test users) use it, publish the consent screen. `drive.file` is not a sensitive scope, so Google asks for basic app information (privacy policy, homepage), not a security assessment.
 
 ## Optional MCP server
 
 `backend/mcp_server.py` exposes these tools over local stdio:
 - conversation-scoped course search
 - adding a webpage as a source
-- Drive listing
-- Drive import
 
 After `pip install -r requirements-optional.txt`, an MCP host can launch it with:
 

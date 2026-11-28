@@ -3,10 +3,11 @@ import FilesPanel from './components/FilesPanel'
 import ChatPanel from './components/ChatPanel'
 import FlashcardDeck from './components/FlashcardDeck'
 import ModelPicker from './components/ModelPicker'
+import { pickDriveFile } from './googlePicker'
 import {
   addWebpage, askQuestion, clearConversationCards, createConversation, deleteConversation, deleteFile,
-  getConversation, getConversations, getFiles, getGoogleFiles, getGoogleStatus, importGoogleFile,
-  connectGoogle, removeCard, setConversationFiles, updateCard, uploadFile, API_ORIGIN, USE_MOCK,
+  getConversation, getConversations, getFiles, getGoogleStatus, importGoogleFile,
+  removeCard, setConversationFiles, updateCard, uploadFile, USE_MOCK,
 } from './api'
 import './App.css'
 
@@ -19,9 +20,7 @@ export default function App() {
   const [attachedIds, setAttachedIds] = useState([])
   const [cards, setCards] = useState([])
   const [messages, setMessages] = useState([])
-  const [googleStatus, setGoogleStatus] = useState({ configured: false, connected: false })
-  const [driveFiles, setDriveFiles] = useState([])
-  const [driveLoading, setDriveLoading] = useState(false)
+  const [googleStatus, setGoogleStatus] = useState({ configured: false, missing: [] })
   // Conversation ids with an /ask in flight; the typing indicator only shows in that conversation.
   const [pendingIds, setPendingIds] = useState([])
   const [focusId, setFocusId] = useState(null)
@@ -66,20 +65,6 @@ export default function App() {
         await openConversation(list[0].id)
       })
       .catch((error) => say('assistant', error.message, 'error'))
-  }, [])
-
-  useEffect(() => {
-    const connected = async (event) => {
-      if (event.origin !== API_ORIGIN || event.data !== 'coursemate-google-connected') return
-      const status = await getGoogleStatus()
-      setGoogleStatus(status)
-      if (status.connected) {
-        const result = await getGoogleFiles()
-        setDriveFiles(result.files)
-      }
-    }
-    window.addEventListener('message', connected)
-    return () => window.removeEventListener('message', connected)
   }, [])
 
   const handleNewConversation = async () => {
@@ -148,32 +133,20 @@ export default function App() {
     }
   }
 
-  const handleGoogleConnect = async () => {
-    const result = await connectGoogle()
-    window.open(result.authorization_url, 'coursemate-google', 'popup,width=560,height=720')
-  }
-
-  const handleBrowseDrive = async (query = '') => {
-    setDriveLoading(true)
-    try {
-      const result = await getGoogleFiles(query)
-      setDriveFiles(result.files)
-    } finally {
-      setDriveLoading(false)
-    }
-  }
-
-  const handleDriveImport = async (driveFile) => {
+  // Google's picker runs in the browser; the backend only downloads the chosen file.
+  const handleDrivePick = async () => {
     const conversationId = activeRef.current
-    setDriveLoading(true)
+    const file = await pickDriveFile(googleStatus)
+    if (!file) return                                   // cancelled
+    const tempId = 'tmp_' + msgId()
+    setFiles((items) => [...items, { file_id: tempId, filename: file.name, status: 'fetching', chunks: 0 }])
     try {
-      const saved = await importGoogleFile(conversationId, driveFile.id)
-      setFiles((items) => [...items, saved])
+      const saved = await importGoogleFile(conversationId, file.id, file.token)
+      setFiles((items) => items.map((item) => item.file_id === tempId ? saved : item))
       if (isActive(conversationId)) setAttachedIds((ids) => [...ids, saved.file_id])
     } catch (error) {
+      setFiles((items) => items.filter((item) => item.file_id !== tempId))
       say('assistant', `Drive import failed: ${error.message}`, 'error')
-    } finally {
-      setDriveLoading(false)
     }
   }
 
@@ -301,11 +274,7 @@ export default function App() {
           onDelete={handleDelete}
           onAddWebpage={handleAddWebpage}
           googleStatus={googleStatus}
-          driveFiles={driveFiles}
-          driveLoading={driveLoading}
-          onGoogleConnect={() => handleGoogleConnect().catch((e) => say('assistant', e.message, 'error'))}
-          onBrowseDrive={(q) => handleBrowseDrive(q).catch((e) => say('assistant', e.message, 'error'))}
-          onDriveImport={handleDriveImport}
+          onDrivePick={() => handleDrivePick().catch((e) => say('assistant', e.message, 'error'))}
         />
         <FlashcardDeck
           cards={cards}

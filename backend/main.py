@@ -7,7 +7,6 @@ from typing import Optional
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 
 import config
@@ -17,6 +16,7 @@ import google_drive
 import ingest
 import retriever
 import models
+import reindex
 import understand
 import webpage
 
@@ -31,6 +31,7 @@ app.add_middleware(
 config.UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 config.CHROMA_DIR.mkdir(parents=True, exist_ok=True)
 db.init_db()
+reindex.index_missing()      # e.g. after switching embedding model: fill its fresh index
 
 
 def require_conversation(conversation_id):
@@ -246,63 +247,26 @@ def delete_file(file_id: str):
 class DriveImport(BaseModel):
     conversation_id: str
     file_id: str
+    access_token: str
 
 
 @app.get("/google/status")
 def google_status():
+    """Client ID, API key and app ID for the Google Picker, or what is missing."""
     return google_drive.status()
-
-
-@app.get("/google/connect")
-def google_connect():
-    try:
-        return {"authorization_url": google_drive.authorization_url()}
-    except google_drive.DriveError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-
-@app.get("/google/callback", response_class=HTMLResponse)
-def google_callback(code: str, state: str):
-    try:
-        google_drive.finish_authorization(code, state)
-    except google_drive.DriveError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return """<!doctype html><html><body style="font-family:system-ui;padding:2rem">
-        <h2>Google Drive connected</h2><p>You can close this window and return to CourseMate.</p>
-        <script>
-          // Tell only the CourseMate app (never "*": any page that opened this popup
-          // would hear it). A message to a non-matching origin is silently dropped.
-          for (const origin of ORIGINS) {
-            try { window.opener && window.opener.postMessage('coursemate-google-connected', origin) } catch (e) {}
-          }
-        </script>
-        </body></html>""".replace("ORIGINS", json.dumps(config.FRONTEND_ORIGINS))
-
-
-@app.get("/google/files")
-def google_files(q: str = ""):
-    try:
-        return {"files": google_drive.list_files(q)}
-    except google_drive.DriveError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @app.post("/google/import")
 def google_import(body: DriveImport):
+    """Import one file the student picked in the Google Picker, using the short-lived
+    access token the picker flow gave the browser (scope drive.file: that file only)."""
     require_conversation(body.conversation_id)
     try:
-        name, content = google_drive.download_file(body.file_id)
+        name, content = google_drive.download_file(body.file_id, body.access_token)
     except google_drive.DriveError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-
     return ingest_file(body.conversation_id, safe_filename(name), lambda path: path.write_bytes(content),
                        origin="google_drive", external_id=body.file_id)
-
-
-@app.delete("/google/connection")
-def google_disconnect():
-    google_drive.disconnect()
-    return {"connected": False}
 
 
 class CardUpdate(BaseModel):
