@@ -1,9 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Swiper, SwiperSlide } from 'swiper/react'
-import { Navigation, Pagination, Keyboard, A11y } from 'swiper/modules'
+import { Keyboard, A11y } from 'swiper/modules'
 import 'swiper/css'
-import 'swiper/css/navigation'
-import 'swiper/css/pagination'
 
 // Every request makes one set: the cards sharing the reply (message_id) that created them.
 export function cardSets(cards) {
@@ -21,10 +19,11 @@ export function cardSets(cards) {
 }
 
 export default function FlashcardDeck({
-  cards, focusId, activeSet, onSelectSet, onToggleDone, onRemove, removed, onUndoRemove, onClear,
+  cards, opening, focusId, activeSet, onSelectSet, onToggleDone, onRemove, removed, onUndoRemove, onClear,
 }) {
   const [showDone, setShowDone] = useState(false)
   const [revealed, setRevealed] = useState({})
+  const [index, setIndex] = useState(0)              // the card on screen, for Previous/Next
   const swiperRef = useRef(null)
 
   const sets = useMemo(() => cardSets(cards), [cards])
@@ -34,6 +33,7 @@ export default function FlashcardDeck({
     : cards
   const visible = showDone ? inSet : inSet.filter((card) => card.status !== 'done')
   const remaining = inSet.filter((card) => card.status !== 'done').length
+  const position = Math.min(index, visible.length - 1)   // the list can shrink under it
 
   useEffect(() => {
     if (!focusId || !swiperRef.current) return
@@ -83,7 +83,9 @@ export default function FlashcardDeck({
       <div className="deck-body">
         {visible.length === 0 ? (
           <div className="deck-empty">
-            {cards.length === 0 ? (
+            {opening ? (
+              <p role="status">Opening chat…</p>
+            ) : cards.length === 0 ? (
               <><div className="ghost-card" /><p>Generated flashcards will appear here.</p></>
             ) : (
               <p>You have reviewed every card here. You can show reviewed cards below.</p>
@@ -92,10 +94,9 @@ export default function FlashcardDeck({
         ) : (
           <Swiper
             key={activeSet || 'all'}
-            modules={[Navigation, Pagination, Keyboard, A11y]}
-            onSwiper={(swiper) => { swiperRef.current = swiper }}
-            navigation
-            pagination={{ type: 'fraction' }}
+            modules={[Keyboard, A11y]}
+            onSwiper={(swiper) => { swiperRef.current = swiper; setIndex(swiper.activeIndex) }}
+            onActiveIndexChange={(swiper) => setIndex(swiper.activeIndex)}
             keyboard={{ enabled: true }}
             spaceBetween={24}
             slidesPerView={1}
@@ -110,6 +111,8 @@ export default function FlashcardDeck({
                     className={`flashcard ${isRevealed ? 'revealed' : ''} ${card.status === 'done' ? 'done' : ''}`}
                     onClick={() => flip(card.id)}
                     onKeyDown={(event) => {
+                      // Keys pressed on the card's own buttons belong to those buttons.
+                      if (event.target !== event.currentTarget) return
                       if (event.key === 'Enter' || event.key === ' ') {
                         event.preventDefault(); flip(card.id)
                       }
@@ -183,6 +186,18 @@ export default function FlashcardDeck({
           </Swiper>
         )}
       </div>
+
+      {visible.length > 0 && (
+        <nav className="deck-nav" aria-label="Cards">
+          <button onClick={() => swiperRef.current?.slidePrev()} disabled={position <= 0}>
+            ‹ Previous
+          </button>
+          <span aria-live="polite">{position + 1} / {visible.length}</span>
+          <button onClick={() => swiperRef.current?.slideNext()} disabled={position >= visible.length - 1}>
+            Next ›
+          </button>
+        </nav>
+      )}
 
       {cards.length > 0 && (
         <div className="deck-footer">

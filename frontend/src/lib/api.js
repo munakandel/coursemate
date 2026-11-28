@@ -38,8 +38,8 @@ export const getConversations = () => request('/conversations')
 export const getConversation = (id) => request(`/conversations/${id}`)
 export const createConversation = () => request('/conversations', json('POST', { title: 'New conversation' }))
 export const deleteConversation = (id) => request(`/conversations/${id}`, del)
-export const setConversationFiles = (id, fileIds) =>
-  request(`/conversations/${id}/files`, json('PUT', { file_ids: fileIds }))
+export const attachFile = (id, fileId) => request(`/conversations/${id}/files/${fileId}`, { method: 'PUT' })
+export const detachFile = (id, fileId) => request(`/conversations/${id}/files/${fileId}`, del)
 export const askQuestion = (question, conversationId) =>
   request('/ask', json('POST', { question, conversation_id: conversationId }))
 

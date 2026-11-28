@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 
-export default function ChatPanel({ messages, loading, onAsk, setIds, onShowSet }) {
+export default function ChatPanel({ messages, loading, opening, onAsk, setIds, onShowSet }) {
   const [text, setText] = useState('')
   const endRef = useRef(null)
 
@@ -11,7 +11,7 @@ export default function ChatPanel({ messages, loading, onAsk, setIds, onShowSet 
   const submit = (e) => {
     e.preventDefault()
     const q = text.trim()
-    if (!q || loading) return
+    if (!q || loading || opening) return
     onAsk(q)
     setText('')
   }
@@ -23,7 +23,8 @@ export default function ChatPanel({ messages, loading, onAsk, setIds, onShowSet 
       </div>
 
       <div className="messages">
-        {messages.length === 0 && (
+        {opening && <p className="empty" role="status">Opening chat…</p>}
+        {!opening && messages.length === 0 && (
           <p className="empty">Ask anything about your uploaded files. Answers appear as flashcards.</p>
         )}
         {messages.map((m) => {
@@ -49,9 +50,9 @@ export default function ChatPanel({ messages, loading, onAsk, setIds, onShowSet 
           onChange={(e) => setText(e.target.value)}
           placeholder="e.g. What is A* search?"
           aria-label="Your question"
-          disabled={loading}
+          disabled={loading || opening}
         />
-        <button type="submit" disabled={loading || !text.trim()}>Ask</button>
+        <button type="submit" disabled={loading || opening || !text.trim()}>Ask</button>
       </form>
     </section>
   )

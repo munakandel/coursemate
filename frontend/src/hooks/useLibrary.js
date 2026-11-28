@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
-  addWebpage, deleteFile, getFiles, getGoogleStatus, importGoogleFile, setConversationFiles, uploadFile,
+  addWebpage, attachFile, deleteFile, detachFile, getFiles, getGoogleStatus, importGoogleFile, uploadFile,
 } from '../lib/api'
 import { pickDriveFile } from '../lib/googlePicker'
 
@@ -17,7 +17,9 @@ export default function useLibrary(chats) {
       .then(([fileData, google]) => { setFiles(fileData.files); setGoogleStatus(google) })
       .catch(chats.sayError)
   }, [])
-  useEffect(() => { if (chats.detail) setAttachedIds(chats.detail.attached_file_ids) }, [chats.detail])
+  // While a chat is opening (detail is null) nothing shows as attached.
+  useEffect(() => { setAttachedIds(chats.detail ? chats.detail.attached_file_ids : []) }, [chats.detail])
+  const saving = useRef(Promise.resolve())           // the attach/detach queue
 
   // Shared by uploads, webpages and Drive: show a placeholder row while the backend
   // reads the source, then swap in the saved file (attached to the chat it was added in).
@@ -64,16 +66,23 @@ export default function useLibrary(chats) {
     }
   }
 
-  const toggle = async (fileId) => {
-    const previous = attachedIds
-    const next = previous.includes(fileId) ? previous.filter((id) => id !== fileId) : [...previous, fileId]
-    setAttachedIds(next)
-    try {
-      await setConversationFiles(chats.activeId, next)
-    } catch (error) {
-      setAttachedIds(previous)
-      chats.sayError(error)
-    }
+  // Each click sends just that file's change, and the requests go one at a time in
+  // click order, so quick on/off clicks reach the backend in the order they were made.
+  // A failure undoes only its own click.
+  const toggle = (fileId) => {
+    const conversationId = chats.activeRef.current
+    if (!conversationId || chats.opening) return
+    const attach = !attachedIds.includes(fileId)
+    const add = (ids) => ids.includes(fileId) ? ids : [...ids, fileId]
+    const drop = (ids) => ids.filter((id) => id !== fileId)
+    setAttachedIds(attach ? add : drop)
+    saving.current = saving.current
+      .then(() => (attach ? attachFile : detachFile)(conversationId, fileId))
+      .catch((error) => {
+        if (!chats.isActive(conversationId)) return
+        setAttachedIds(attach ? drop : add)
+        chats.sayError(error)
+      })
   }
 
   return { files, attachedIds, googleStatus, upload, addLink, pickFromDrive, remove, toggle }

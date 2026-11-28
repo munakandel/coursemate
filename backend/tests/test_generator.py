@@ -143,3 +143,17 @@ def test_an_answer_that_repeats_the_question_is_dropped():
                                           card(2, front="Is A* optimal?",
                                                back="Yes, when the heuristic is admissible.")]}
     assert [c["front"] for c in cards.validate(data, HITS)["cards"]] == ["Is A* optimal?"]
+
+
+def test_coverage_survives_cutting_the_set_to_the_requested_size():
+    # Regression: [f1, f1, f2] passed the coverage check, then [:2] dropped file f2.
+    data = {"answerable": True, "cards": [card(1), card(2, front="Another?"),
+                                          card(3, front="Third one?")]}
+    result = cards.validate(data, HITS, require_file_coverage=True, limit=2)
+    assert [c["source"] for c in result["cards"]] == ["Lecture.pdf, page 1", "Notes.pptx, slide 3"]
+
+
+def test_coverage_is_not_required_when_fewer_cards_than_files_are_asked_for():
+    data = {"answerable": True, "cards": [card(1), card(3, front="Another?")]}
+    result = cards.validate(data, HITS, require_file_coverage=True, limit=1)
+    assert [c["source"] for c in result["cards"]] == ["Lecture.pdf, page 1"]

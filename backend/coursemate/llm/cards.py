@@ -111,10 +111,31 @@ def validate(data, hits, require_file_coverage=False, limit=None, avoid=()):
     if not cards:
         return None
     required_file_ids = {h.get("file_id") for h in hits if h.get("file_id")}
-    covered_file_ids = {card["file_id"] for card in cards}
-    if (require_file_coverage and len(required_file_ids) <= limit
-            and not required_file_ids.issubset(covered_file_ids)):
-        return None
+    if require_file_coverage and len(required_file_ids) <= limit:
+        if not required_file_ids.issubset(card["file_id"] for card in cards):
+            return None
+        cards = _keep_every_file(cards, required_file_ids, limit)
+    # With fewer cards asked for than there are files, coverage cannot be met; the
+    # first `limit` valid cards are kept.
+    cards = cards[:limit]
     for card in cards:
         card.pop("file_id")
-    return {"answerable": True, "cards": cards[:limit]}
+    return {"answerable": True, "cards": cards}
+
+
+def _keep_every_file(cards, file_ids, limit):
+    """At most `limit` cards that still include one from each of `file_ids`.
+
+    Each file's first card is kept; the remaining places go to the other cards in the
+    model's order. Without this, cutting [A, A, B] to 2 would drop file B entirely.
+    """
+    keep = {}
+    for i, card in enumerate(cards):
+        if card["file_id"] in file_ids:
+            keep.setdefault(card["file_id"], i)
+    keep = set(keep.values())
+    for i in range(len(cards)):
+        if len(keep) >= limit:
+            break
+        keep.add(i)
+    return [card for i, card in enumerate(cards) if i in keep]

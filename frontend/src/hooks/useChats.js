@@ -19,6 +19,8 @@ export default function useChats() {
   // slow response never lands in a chat the student switched away from.
   const activeRef = useRef(null)
   const isActive = (id) => activeRef.current === id
+  // Selected but not loaded yet: its messages, cards and attachments aren't known.
+  const opening = activeId !== null && detail?.id !== activeId
 
   const say = (role, text, kind, id = localId()) =>
     setMessages((items) => [...items, { id, role, text, kind }])
@@ -31,8 +33,12 @@ export default function useChats() {
   }
 
   const open = async (id) => {
+    if (id === activeRef.current && detail?.id === id) return     // already open
     activeRef.current = id
     setActiveId(id)
+    // Nothing from the previous chat stays on screen (or clickable) while this one loads.
+    setMessages([])
+    setDetail(null)
     const loaded = await getConversation(id)
     if (!isActive(id)) return              // the student clicked another chat meanwhile
     setMessages(loaded.messages)
@@ -61,6 +67,7 @@ export default function useChats() {
   // Returns the response if it still belongs to the open chat, otherwise null.
   const ask = async (question) => {
     const conversationId = activeRef.current
+    if (!conversationId || opening) return null
     say('user', question)
     setPendingIds((ids) => [...ids, conversationId])
     try {
@@ -92,6 +99,6 @@ export default function useChats() {
 
   return {
     conversations, activeId, detail, messages, isActive, activeRef, say, sayError, refresh,
-    open, create, remove, ask, loading: pendingIds.includes(activeId),
+    open, create, remove, ask, opening, loading: pendingIds.includes(activeId),
   }
 }
