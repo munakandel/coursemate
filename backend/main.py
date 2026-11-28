@@ -114,10 +114,7 @@ def ingest_file(conversation_id, name, write, origin="upload", external_id=None)
     try:
         write(saved)
         db.add_file(entry)
-        chunks = ingest.make_chunks(saved)
-        for chunk in chunks:
-            chunk["filename"] = name
-            chunk["source"] = f"{name}, {chunk['location']}"
+        chunks = ingest.make_chunks(saved, display_name=name)
         entry["chunks"] = retriever.add_chunks(file_id, chunks)
     except Exception as exc:
         print(f"Ingest failed for {name}:", repr(exc))

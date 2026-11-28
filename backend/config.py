@@ -19,8 +19,11 @@ EMBED_LOCAL_FILES_ONLY = os.getenv("EMBED_LOCAL_FILES_ONLY", "true").lower() == 
 COLLECTION_NAME = "coursemate_chunks"
 
 # --- Chunking ---
-PDF_CHUNK_WORDS = 350        # about 450-500 tokens
-PDF_CHUNK_OVERLAP = 50       # words shared between neighbouring chunks
+# The embedding model only reads its first EMBED_MAX_TOKENS tokens; anything past that is
+# invisible to search. 180 English words is about 230-250 tokens, so a chunk fits.
+EMBED_MAX_TOKENS = 256       # all-MiniLM-L6-v2's max_seq_length
+CHUNK_WORDS = 180
+CHUNK_OVERLAP = 30           # words shared between neighbouring chunks
 MIN_CHUNK_WORDS = 8          # skip near-empty slides/pages ("Thank you!")
 
 # --- Retrieval ---

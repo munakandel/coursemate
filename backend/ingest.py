@@ -95,17 +95,8 @@ def split_words(text, size, overlap):
     return chunks
 
 
-def make_chunks(path):
-    """Main entry point: file path -> list of chunk dicts ready for the vector DB."""
-    path = Path(path)
-    ext = path.suffix.lower()
-    if ext == ".pdf":
-        items = extract_pdf(path)
-    elif ext == ".pptx":
-        items = extract_pptx(path)
-    else:
-        raise ValueError("Only PDF and PPTX files are supported.")
-
+def chunks_from_items(items, name, source_url=None):
+    """Clean page/slide/section items and split them into chunk dicts for the vector DB."""
     for it in items:
         it["text"] = clean_text(it["text"])
     items = remove_repeated_lines(items)
@@ -115,19 +106,28 @@ def make_chunks(path):
         text = it["text"].strip()
         if len(text.split()) < config.MIN_CHUNK_WORDS:
             continue
-        # PPTX: one slide = one chunk. PDF: long pages are split with overlap.
-        pieces = [text] if ext == ".pptx" else split_words(
-            text, config.PDF_CHUNK_WORDS, config.PDF_CHUNK_OVERLAP)
-        for j, piece in enumerate(pieces):
-            chunks.append({
-                "text": piece,
-                "filename": path.name,
-                "location": it["location"],
-                "num": it["num"],
-                "part": j,
-                "source": f"{path.name}, {it['location']}",
-            })
+        # One page/slide per chunk; long ones are split with overlap so every
+        # piece fits inside the embedding model's window.
+        for j, piece in enumerate(split_words(text, config.CHUNK_WORDS, config.CHUNK_OVERLAP)):
+            chunk = {"text": piece, "filename": name, "location": it["location"],
+                     "num": it["num"], "part": j, "source": f"{name}, {it['location']}"}
+            if source_url:
+                chunk["source_url"] = source_url
+            chunks.append(chunk)
     return chunks
+
+
+def make_chunks(path, display_name=None):
+    """Main entry point: file path -> list of chunk dicts ready for the vector DB."""
+    path = Path(path)
+    ext = path.suffix.lower()
+    if ext == ".pdf":
+        items = extract_pdf(path)
+    elif ext == ".pptx":
+        items = extract_pptx(path)
+    else:
+        raise ValueError("Only PDF and PPTX files are supported.")
+    return chunks_from_items(items, display_name or path.name)
 
 
 if __name__ == "__main__":

@@ -36,6 +36,18 @@ def get_collection():
     return _collection
 
 
+def reset_collection():
+    """Drop and recreate the chunk collection (used by reindex.py)."""
+    global _collection
+    client = chromadb.PersistentClient(path=str(config.CHROMA_DIR))
+    try:
+        client.delete_collection(config.COLLECTION_NAME)
+    except Exception:           # collection did not exist yet
+        pass
+    _collection = None
+    return get_collection()
+
+
 # ---------------------------------------------------------------- write
 def add_chunks(file_id, chunks):
     if not chunks:
