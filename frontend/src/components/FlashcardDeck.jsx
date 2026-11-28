@@ -4,6 +4,7 @@ import { Navigation, Pagination, Keyboard, A11y } from 'swiper/modules'
 import 'swiper/css'
 import 'swiper/css/navigation'
 import 'swiper/css/pagination'
+import { sourceUrl } from '../api'
 
 export default function FlashcardDeck({ cards, focusId, onToggleDone, onClear }) {
   const [showDone, setShowDone] = useState(false)
@@ -79,8 +80,19 @@ export default function FlashcardDeck({ cards, focusId, onToggleDone, onClear })
                   <span className="card-question">Q: {card.question}</span>
                   <h3 className="card-title">{card.title}</h3>
                   <p className="card-content">{card.content}</p>
-                  <span className="card-source">📄 {card.source}</span>
-                  {card.status === 'done' && <span className="done-stamp">Read</span>}
+                  {sourceUrl(card) ? (
+                    <a
+                      className="card-source"
+                      href={sourceUrl(card)}
+                      target="_blank"
+                      rel="noreferrer"
+                      title={card.source.includes('slide') ? 'Download the slides' : 'Open this page'}
+                    >
+                      📄 {card.source} ↗
+                    </a>
+                  ) : (
+                    <span className="card-source">📄 {card.source}</span>
+                  )}                  {card.status === 'done' && <span className="done-stamp">Read</span>}
                 </article>
               </SwiperSlide>
             ))}

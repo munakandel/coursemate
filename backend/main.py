@@ -11,7 +11,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel
 
 import config
@@ -104,6 +104,23 @@ def list_files():
     with _files_lock:
         return {"files": load_files()}
 
+@app.get("/files/{file_id}/content")
+def file_content(file_id: str):
+    """Send the uploaded file itself, so a flashcard's source can open it.
+    PDFs open in the browser (inline); PPTX files are downloaded."""
+    with _files_lock:
+        entry = next((f for f in load_files() if f["file_id"] == file_id), None)
+    path = config.UPLOAD_DIR / f"{file_id}_{entry['filename']}" if entry else None
+    if not path or not path.exists():
+        raise HTTPException(status_code=404, detail="File not found")
+    is_pdf = path.suffix.lower() == ".pdf"
+    return FileResponse(
+        path,
+        filename=entry["filename"],
+        media_type="application/pdf" if is_pdf else
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        content_disposition_type="inline" if is_pdf else "attachment",
+    )
 
 @app.delete("/files/{file_id}")
 def delete_file(file_id: str):
@@ -137,5 +154,7 @@ def ask(q: Question):
     if not result["answerable"]:                 # Layer 2: LLM finds no answer in the context
         return refusal
 
-    cards = [{"id": "c_" + uuid.uuid4().hex[:8], **c} for c in result["cards"]]
+    file_ids = {h["source"]: h["file_id"] for h in hits}   # which file each source came from
+    cards = [{"id": "c_" + uuid.uuid4().hex[:8], **c, "file_id": file_ids.get(c["source"])}
+             for c in result["cards"]]
     return {"answerable": True, "question": question, "cards": cards}
