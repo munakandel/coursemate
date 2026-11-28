@@ -253,3 +253,13 @@ def test_delete_conversation_keeps_the_files(client, lecture):
     assert cid not in [c["id"] for c in client.get("/conversations").json()["conversations"]]
     assert lecture["file_id"] in [f["file_id"] for f in client.get("/files").json()["files"]]
     assert client.delete(f"/conversations/{cid}").status_code == 404
+
+
+def test_settings_round_trip_and_drive_status(client):
+    db.set_setting("test_key", "v1")
+    db.set_setting("test_key", "v2")
+    assert db.get_setting("test_key") == "v2"
+    db.delete_setting("test_key")
+    assert db.get_setting("test_key") is None
+    # Google Drive status reads its token through the settings table.
+    assert client.get("/google/status").status_code == 200
