@@ -46,10 +46,9 @@ MIN_CARDS, MAX_CARDS = 2, 5
 MAX_CARD_WORDS = 60
 MIN_ANSWER_WORDS = 3         # drop bare "Yes"/"No" answers: they teach nothing
 
-# --- Optional local web search (self-hosted SearXNG) ---
-SEARXNG_URL = os.getenv("SEARXNG_URL", "http://127.0.0.1:8080")
-WEB_SEARCH_RESULTS = 5
-WEB_SEARCH_TIMEOUT = 12
+# --- Webpages pasted as sources ---
+WEBPAGE_TIMEOUT = 15             # seconds
+WEBPAGE_MAX_BYTES = 5_000_000    # refuse pages (or linked PDFs) larger than this
 
 # --- Optional Google Drive import ---
 GOOGLE_CLIENT_SECRETS = Path(os.getenv("GOOGLE_CLIENT_SECRETS", BASE_DIR / "client_secret.json"))

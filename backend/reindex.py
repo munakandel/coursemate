@@ -19,7 +19,8 @@ def main():
         if not matches:
             print(f"[skip] {entry['filename']}: uploaded file is missing")
             continue
-        chunks = ingest.make_chunks(matches[0], display_name=entry["filename"])
+        url = entry["external_id"] if entry["origin"] == "web" else None
+        chunks = ingest.make_chunks(matches[0], display_name=entry["filename"], source_url=url)
         entry["chunks"] = retriever.add_chunks(entry["file_id"], chunks)
         entry["status"] = "ready" if entry["chunks"] else "error"
         db.update_file(entry)

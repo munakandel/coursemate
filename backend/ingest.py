@@ -11,6 +11,7 @@ from collections import Counter
 from pathlib import Path
 
 import config
+import webpage
 
 try:
     import pymupdf as fitz      # newer PyMuPDF
@@ -142,17 +143,24 @@ def chunks_from_items(items, name, source_url=None):
     return chunks
 
 
-def make_chunks(path, display_name=None):
-    """Main entry point: file path -> list of chunk dicts ready for the vector DB."""
+def make_chunks(path, display_name=None, source_url=None):
+    """Main entry point: file path -> list of chunk dicts ready for the vector DB.
+
+    `source_url` (e.g. a PDF fetched from a pasted link) is attached to every chunk so
+    flashcards can link back to it.
+    """
     path = Path(path)
     ext = path.suffix.lower()
+    if path.name.endswith(webpage.WEBPAGE_SUFFIX):     # a pasted webpage, already extracted
+        items, url = webpage.load_items(path)
+        return chunks_from_items(items, display_name or path.name, source_url=url)
     if ext == ".pdf":
         items = extract_pdf(path)
     elif ext == ".pptx":
         items = extract_pptx(path)
     else:
         raise ValueError("Only PDF and PPTX files are supported.")
-    return chunks_from_items(items, display_name or path.name)
+    return chunks_from_items(items, display_name or path.name, source_url=source_url)
 
 
 if __name__ == "__main__":

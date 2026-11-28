@@ -7,6 +7,7 @@ python-pptx>=0.6.23     # PPTX text extraction
 chromadb>=0.5           # local vector database
 sentence-transformers>=2.7  # local embedding models
 ollama>=0.3             # Python client for the local Ollama LLM
+certifi                 # CA bundle for fetching pasted webpages over HTTPS
 google-api-python-client>=2.150  # optional Google Drive import
 google-auth-oauthlib>=1.2
 mcp>=2,<3                 # optional stdio MCP adapter

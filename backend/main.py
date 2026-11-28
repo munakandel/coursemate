@@ -1,4 +1,5 @@
 """CourseMate FastAPI application."""
+import json
 import re
 import shutil
 import uuid
@@ -17,7 +18,7 @@ import google_drive
 import ingest
 import retriever
 import study_tasks
-import web_search
+import webpage
 
 app = FastAPI(title="CourseMate API", version="2.0")
 app.add_middleware(
@@ -41,7 +42,7 @@ def require_conversation(conversation_id):
 
 @app.get("/health")
 def health():
-    return {"status": "ok", "searxng_url": config.SEARXNG_URL}
+    return {"status": "ok"}
 
 
 class ConversationCreate(BaseModel):
@@ -50,7 +51,6 @@ class ConversationCreate(BaseModel):
 
 class ConversationUpdate(BaseModel):
     title: Optional[str] = None
-    web_enabled: Optional[bool] = None
 
 
 class ConversationFiles(BaseModel):
@@ -81,7 +81,7 @@ def conversation_detail(conversation_id: str):
 @app.patch("/conversations/{conversation_id}")
 def patch_conversation(conversation_id: str, body: ConversationUpdate):
     require_conversation(conversation_id)
-    return db.update_conversation(conversation_id, title=body.title, web_enabled=body.web_enabled)
+    return db.update_conversation(conversation_id, title=body.title)
 
 
 @app.put("/conversations/{conversation_id}/files")
@@ -101,20 +101,24 @@ def safe_filename(name):
     return name or "untitled"
 
 
-def ingest_file(conversation_id, name, write, origin="upload", external_id=None):
+def ingest_file(conversation_id, name, write, origin="upload", external_id=None,
+                disk_name=None):
     """Save -> extract -> index one file. On failure nothing is left behind.
 
-    `write(path)` writes the file's bytes to `path`. Returns the stored file record,
-    or raises HTTPException(400) after removing the partial record, file and chunks.
+    `write(path)` writes the file's bytes to `path`. `name` is what the library shows;
+    `disk_name` (default: `name`) is how it is stored in data/uploads. Returns the
+    stored file record, or raises HTTPException(400) after removing the partial
+    record, file and chunks.
     """
     file_id = "f_" + uuid.uuid4().hex[:8]
-    saved = config.UPLOAD_DIR / f"{file_id}_{name}"
+    saved = config.UPLOAD_DIR / f"{file_id}_{disk_name or name}"
     entry = {"file_id": file_id, "filename": name, "status": "indexing", "chunks": 0,
              "origin": origin, "external_id": external_id}
     try:
         write(saved)
         db.add_file(entry)
-        chunks = ingest.make_chunks(saved, display_name=name)
+        chunks = ingest.make_chunks(saved, display_name=name,
+                                    source_url=external_id if origin == "web" else None)
         entry["chunks"] = retriever.add_chunks(file_id, chunks)
     except Exception as exc:
         print(f"Ingest failed for {name}:", repr(exc))
@@ -147,6 +151,51 @@ def upload(file: UploadFile = File(...), conversation_id: Optional[str] = Form(N
             shutil.copyfileobj(file.file, out)
 
     return ingest_file(conversation_id, name, write)
+
+
+class WebpageAdd(BaseModel):
+    url: str
+    conversation_id: str
+
+
+def add_webpage(conversation_id, url):
+    """Fetch one pasted URL and index it as a source of this conversation.
+
+    HTML pages are reduced to their readable text, split at headings, so cards cite
+    "Page title, section "Heading"" and link back to the page. A URL that serves a
+    PDF goes through the normal PDF pipeline.
+    """
+    try:
+        final_url, content_type, body, charset = webpage.fetch(url)
+    except webpage.WebpageError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    if content_type == "application/pdf":
+        stem = safe_filename(Path(final_url.split("?")[0]).name or "webpage")
+        name = stem if stem.lower().endswith(".pdf") else stem + ".pdf"
+        return ingest_file(conversation_id, name, lambda path: path.write_bytes(body),
+                           origin="web", external_id=final_url)
+    if content_type not in ("text/html", "application/xhtml+xml", "text/plain"):
+        raise HTTPException(status_code=400,
+                            detail=f"CourseMate can read web pages and PDFs, not {content_type}")
+
+    text = body.decode(charset, errors="replace")
+    if content_type == "text/plain":
+        document = {"url": final_url, "title": Path(final_url.split("?")[0]).name or final_url,
+                    "sections": [{"heading": "", "text": text}]}
+    else:
+        document = webpage.to_document(final_url, text)
+    name = safe_filename(document["title"])
+    return ingest_file(
+        conversation_id, document["title"],
+        lambda path: path.write_text(json.dumps(document, ensure_ascii=False), encoding="utf-8"),
+        origin="web", external_id=final_url, disk_name=name[:80] + webpage.WEBPAGE_SUFFIX)
+
+
+@app.post("/webpages")
+def webpages(body: WebpageAdd):
+    require_conversation(body.conversation_id)
+    return add_webpage(body.conversation_id, body.url)
 
 
 @app.get("/files")
@@ -252,7 +301,6 @@ def clear_flashcards(conversation_id: str):
 class Question(BaseModel):
     question: str
     conversation_id: Optional[str] = None
-    allow_web: Optional[bool] = None
 
 
 @app.post("/ask")
@@ -261,7 +309,6 @@ def ask(body: Question):
                     else db.ensure_conversation())
     conversation_id = conversation["id"]
     question = body.question.strip()
-    allow_web = conversation["web_enabled"] if body.allow_web is None else body.allow_web
     refusal_message = config.REFUSAL_MESSAGE
     if not question:
         return {"answerable": False, "question": question, "message": refusal_message,
@@ -274,7 +321,6 @@ def ask(body: Question):
     db.add_message(conversation_id, "user", question)
     if conversation["title"] == "New conversation":
         db.update_conversation(conversation_id, title=question[:60])
-    db.update_conversation(conversation_id, web_enabled=allow_web)
 
     file_ids = db.conversation_file_ids(conversation_id)
     study_set_request = study_tasks.is_broad_flashcard_request(question)
@@ -289,19 +335,11 @@ def ask(body: Question):
         # questions are not handed to the model as evidence (it would answer them).
         hits = ([h for h in course_hits if not h["asks_only"]]
                 if retriever.is_relevant(course_hits) else [])
-    web_error = None
-    if allow_web and not study_set_request:
-        try:
-            hits.extend(web_search.search(search_query))
-        except web_search.SearchError as exc:
-            web_error = str(exc)
 
     if not hits:
-        message = ("Web search is unavailable. Start SearXNG and try again."
-                   if allow_web and web_error else refusal_message)
-        db.add_message(conversation_id, "assistant", message, "error" if web_error else "refusal")
-        return {"answerable": False, "question": question, "message": message,
-                "conversation_id": conversation_id, "web_error": web_error}
+        db.add_message(conversation_id, "assistant", refusal_message, "refusal")
+        return {"answerable": False, "question": question, "message": refusal_message,
+                "conversation_id": conversation_id}
 
     try:
         result = generator.generate_cards(
@@ -323,5 +361,4 @@ def ask(body: Question):
     assistant = db.add_message(conversation_id, "assistant", assistant_text, "success")
     cards = db.add_cards(conversation_id, assistant["id"], result["cards"])
     return {"answerable": True, "question": question, "search_query": search_query,
-            "cards": cards, "message": assistant_text, "conversation_id": conversation_id,
-            "web_searched": allow_web}
+            "cards": cards, "message": assistant_text, "conversation_id": conversation_id}
