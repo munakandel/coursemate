@@ -37,7 +37,8 @@ def _imports():
         from googleapiclient.discovery import build
         from googleapiclient.http import MediaIoBaseDownload
     except ImportError as exc:
-        raise DriveError("Install the optional Google packages from backend/requirements.txt") from exc
+        raise DriveError("Install the optional Google packages: "
+                         "pip install -r backend/requirements-optional.txt") from exc
     return Request, Credentials, Flow, build, MediaIoBaseDownload
 
 
@@ -97,7 +98,8 @@ def list_files(query="", limit=50):
     mime_query = " or ".join(f"mimeType='{mime}'" for mime in SUPPORTED_MIME_TYPES)
     parts = ["trashed=false", f"({mime_query})"]
     if query.strip():
-        escaped = query.strip().replace("'", "\\'")
+        # Drive query strings escape backslash first, then the quote.
+        escaped = query.strip().replace("\\", "\\\\").replace("'", "\\'")
         parts.append(f"name contains '{escaped}'")
     response = service().files().list(
         q=" and ".join(parts), pageSize=min(limit, 100), orderBy="modifiedTime desc",

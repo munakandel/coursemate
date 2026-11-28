@@ -12,6 +12,12 @@ FILES_DB = DATA_DIR / "files.json"               # legacy file registry (migrate
 DATABASE_PATH = DATA_DIR / "coursemate.db"
 
 ALLOWED_EXTENSIONS = {".pdf", ".pptx"}
+MAX_UPLOAD_MB = 50
+
+# Where the React app runs. Used for CORS and as the only target of the OAuth popup's
+# postMessage. Comma-separated override: COURSEMATE_FRONTEND_ORIGINS=http://localhost:3000
+FRONTEND_ORIGINS = os.getenv("COURSEMATE_FRONTEND_ORIGINS",
+                             "http://localhost:5173,http://127.0.0.1:5173").split(",")
 
 # --- Embeddings (free, runs locally) ---
 EMBED_MODEL = "all-MiniLM-L6-v2"

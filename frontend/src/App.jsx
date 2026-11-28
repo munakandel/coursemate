@@ -5,7 +5,7 @@ import FlashcardDeck from './components/FlashcardDeck'
 import {
   addWebpage, askQuestion, clearConversationCards, createConversation, deleteFile,
   getConversation, getConversations, getFiles, getGoogleFiles, getGoogleStatus, importGoogleFile,
-  connectGoogle, setConversationFiles, updateCard, uploadFile, USE_MOCK,
+  connectGoogle, setConversationFiles, updateCard, uploadFile, API_ORIGIN, USE_MOCK,
 } from './api'
 import './App.css'
 
@@ -65,7 +65,7 @@ export default function App() {
 
   useEffect(() => {
     const connected = async (event) => {
-      if (event.data !== 'coursemate-google-connected') return
+      if (event.origin !== API_ORIGIN || event.data !== 'coursemate-google-connected') return
       const status = await getGoogleStatus()
       setGoogleStatus(status)
       if (status.connected) {

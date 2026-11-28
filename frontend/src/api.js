@@ -4,6 +4,8 @@ import mockRefusal from '../mock/ask_refusal.json'
 import mockFiles from '../mock/files.json'
 
 const BASE = import.meta.env.VITE_API_URL || 'http://localhost:8000'
+// The OAuth popup is served by the backend; only trust messages from there.
+export const API_ORIGIN = new URL(BASE).origin
 export const USE_MOCK = import.meta.env.VITE_USE_MOCK === 'true'
 const mockConversation = {
   id: 'conv_mock', title: 'Mock conversation',

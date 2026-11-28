@@ -1,7 +1,6 @@
 """CourseMate FastAPI application."""
 import json
 import re
-import shutil
 import uuid
 from pathlib import Path
 from typing import Optional
@@ -23,7 +22,7 @@ import webpage
 app = FastAPI(title="CourseMate API", version="2.0")
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+    allow_origins=config.FRONTEND_ORIGINS,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -116,6 +115,10 @@ def ingest_file(conversation_id, name, write, origin="upload", external_id=None,
              "origin": origin, "external_id": external_id}
     try:
         write(saved)
+    except HTTPException:                   # e.g. 413 from the size check: keep its message
+        saved.unlink(missing_ok=True)
+        raise
+    try:
         db.add_file(entry)
         chunks = ingest.make_chunks(saved, display_name=name,
                                     source_url=external_id if origin == "web" else None)
@@ -147,8 +150,14 @@ def upload(file: UploadFile = File(...), conversation_id: Optional[str] = Form(N
         raise HTTPException(status_code=400, detail="Only PDF and PPTX files are supported.")
 
     def write(path):
+        limit, written = config.MAX_UPLOAD_MB * 1024 * 1024, 0
         with path.open("wb") as out:
-            shutil.copyfileobj(file.file, out)
+            while block := file.file.read(1024 * 1024):
+                written += len(block)
+                if written > limit:
+                    raise HTTPException(status_code=413,
+                                        detail=f"Files larger than {config.MAX_UPLOAD_MB} MB are not supported.")
+                out.write(block)
 
     return ingest_file(conversation_id, name, write)
 
@@ -241,8 +250,14 @@ def google_callback(code: str, state: str):
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return """<!doctype html><html><body style="font-family:system-ui;padding:2rem">
         <h2>Google Drive connected</h2><p>You can close this window and return to CourseMate.</p>
-        <script>window.opener && window.opener.postMessage('coursemate-google-connected', '*');</script>
-        </body></html>"""
+        <script>
+          // Tell only the CourseMate app (never "*": any page that opened this popup
+          // would hear it). A message to a non-matching origin is silently dropped.
+          for (const origin of ORIGINS) {
+            try { window.opener && window.opener.postMessage('coursemate-google-connected', origin) } catch (e) {}
+          }
+        </script>
+        </body></html>""".replace("ORIGINS", json.dumps(config.FRONTEND_ORIGINS))
 
 
 @app.get("/google/files")
