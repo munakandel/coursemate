@@ -104,6 +104,8 @@ a.file-name:hover { text-decoration: underline; }
 .msg.bot, .msg.assistant { align-self: flex-start; background: #f1ede4; border-bottom-left-radius: 4px; }
 .msg.success { background: var(--accent-soft); color: var(--accent); }
 .msg.refusal, .msg.error { background: var(--warn-soft); color: var(--warn); }
+.msg.help { background: #fff; border: 1px solid var(--line); }
+.msg { white-space: pre-line; }
 .typing { display: flex; gap: 4px; padding: 14px; }
 .typing span { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); animation: blink 1.2s infinite; }
 .typing span:nth-child(2) { animation-delay: 0.2s; }

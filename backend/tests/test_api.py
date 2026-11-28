@@ -77,7 +77,81 @@ def test_ask_refuses_off_topic_questions_without_calling_the_model(client, conve
     monkeypatch.setattr(generator, "_chat", lambda *a, **k: pytest.fail("model should not run"))
     data = client.post("/ask", json={"question": "How do I bake sourdough bread?",
                                      "conversation_id": conversation}).json()
-    assert data["answerable"] is False and data["message"] == config.REFUSAL_MESSAGE
+    assert data["answerable"] is False and data["kind"] == "refusal"
+    assert "sourdough" in data["message"] and "Search.pdf" in data["message"]
+
+
+def cards_json(*fronts, source=1):
+    import json
+    return json.dumps({"answerable": True, "cards": [
+        {"front": f, "back": answer_for(f), "source": source} for f in fronts]})
+
+
+def answer_for(front):
+    """A distinct answer per question, so the repeat filter only sees real repeats."""
+    return "It says " + " ".join(reversed(front.rstrip("?").split())) + " clearly."
+
+
+def test_requested_count_is_met_by_topping_up(client, conversation, lecture, monkeypatch):
+    import generator
+    prompts = []
+    replies = iter([cards_json("What does A* use?", "What is f(p)?"),      # model stops at 2
+                    cards_json("What does h(p) estimate?", "What does A* use?"),  # 1 new, 1 repeat
+                    cards_json("When is A* optimal?", "What is cost(p)?")])
+
+    def fake_chat(prompt, **options):
+        prompts.append(prompt)
+        return next(replies)
+    monkeypatch.setattr(generator, "_chat", fake_chat)
+    data = client.post("/ask", json={"question": "can you please generate 4 slides about A* search?",
+                                     "conversation_id": conversation}).json()
+    assert data["request"] == "topic_set" and data["label"] == "A* search"
+    assert [c["front"] for c in data["cards"]] == [
+        "What does A* use?", "What is f(p)?", "What does h(p) estimate?", "When is A* optimal?"]
+    assert "Create exactly 4 flashcards." in prompts[0]
+    assert "Create exactly 2 flashcards." in prompts[1]
+    assert "What does A* use?" not in prompts[1]   # existing cards are never echoed to the model
+    assert 'Topic: A* search' in prompts[0] and "generate 4 slides" not in prompts[0]
+
+
+def test_new_topic_does_not_carry_earlier_questions(client, conversation, lecture, monkeypatch):
+    import generator
+    prompts = []
+
+    def fake_chat(prompt, **options):
+        prompts.append(prompt)
+        return cards_json("What does A* use?", "What is f(p)?")
+    monkeypatch.setattr(generator, "_chat", fake_chat)
+    for q in ["What is the history of search?", "make 2 flashcards about admissibility"]:
+        client.post("/ask", json={"question": q, "conversation_id": conversation})
+    assert "Earlier questions" not in prompts[-1]
+    assert "history of search" not in prompts[-1]
+
+
+def test_more_continues_the_previous_topic(client, conversation, lecture, monkeypatch):
+    import generator
+    prompts = []
+
+    def fake_chat(prompt, **options):
+        prompts.append(prompt)
+        # The model repeats itself first; only the new card should survive.
+        return cards_json("When is A* admissible?", f"Variant {len(prompts)} of the admissibility rule?")
+    monkeypatch.setattr(generator, "_chat", fake_chat)
+    first = client.post("/ask", json={"question": "make 1 flashcard about admissibility",
+                                      "conversation_id": conversation}).json()
+    data = client.post("/ask", json={"question": "give me 1 more",
+                                     "conversation_id": conversation}).json()
+    assert data["request"] == "topic_set" and data["label"] == "admissibility"
+    assert first["cards"][0]["front"] == "When is A* admissible?"
+    assert [c["front"] for c in data["cards"]] == ["Variant 2 of the admissibility rule?"]
+
+
+def test_help_is_answered_without_searching(client, conversation, lecture, monkeypatch):
+    import generator
+    monkeypatch.setattr(generator, "_chat", lambda *a, **k: pytest.fail("model should not run"))
+    data = client.post("/ask", json={"question": "what can you do?",
+                                     "conversation_id": conversation}).json()
+    assert data["kind"] == "help" and "Search.pdf" in data["message"]
 
 
 def test_ask_returns_503_and_records_it_when_ollama_is_down(client, conversation, lecture,

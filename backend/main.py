@@ -16,7 +16,7 @@ import generator
 import google_drive
 import ingest
 import retriever
-import study_tasks
+import understand
 import webpage
 
 app = FastAPI(title="CourseMate API", version="2.0")
@@ -318,16 +318,54 @@ class Question(BaseModel):
     conversation_id: Optional[str] = None
 
 
+def _quote(text, limit=80):
+    text = " ".join(text.split())
+    return f"\u201c{text[:limit]}{'…' if len(text) > limit else ''}\u201d"
+
+
+def help_message(file_names):
+    sources = (f"Sources in this chat: {', '.join(file_names)}." if file_names else
+               "This chat has no sources yet: upload a PDF or PPTX, or paste a webpage link, "
+               "in the Library.")
+    return ("I turn your sources into flashcards. Try:\n"
+            "\u2022 a question: \u201cWhat is A* search?\u201d\n"
+            "\u2022 a topic and a number: \u201cMake 5 flashcards about heuristics\u201d\n"
+            "\u2022 everything attached: \u201cGenerate flashcards for these files\u201d\n"
+            "\u2022 a follow-up: \u201cIs it optimal?\u201d or \u201cGive me 3 more\u201d\n"
+            + sources)
+
+
+def not_found_message(search_query, file_names):
+    if not file_names:
+        return ("This chat has no sources yet. Upload a PDF or PPTX, or paste a webpage link, "
+                "in the Library, then ask again.")
+    return (f"I couldn't find anything about {_quote(search_query)} in "
+            f"{', '.join(file_names)}. Try other words, or add a source that covers it.")
+
+
+def previous_topic(history):
+    """The topic of the latest earlier request that had one ("give me 3 more" continues it)."""
+    for text in reversed(history):
+        earlier = understand.parse(text)
+        if earlier.kind in ("question", "topic_set") and earlier.topic:
+            return earlier.topic
+    return ""
+
+
 @app.post("/ask")
 def ask(body: Question):
     conversation = (require_conversation(body.conversation_id) if body.conversation_id
                     else db.ensure_conversation())
     conversation_id = conversation["id"]
     question = body.question.strip()
-    refusal_message = config.REFUSAL_MESSAGE
     if not question:
-        return {"answerable": False, "question": question, "message": refusal_message,
+        return {"answerable": False, "question": question, "message": config.REFUSAL_MESSAGE,
                 "conversation_id": conversation_id}
+
+    def reply(text, kind, **extra):
+        db.add_message(conversation_id, "assistant", text, kind)
+        return {"answerable": False, "kind": kind, "question": question, "message": text,
+                "conversation_id": conversation_id, **extra}
 
     # Only the student's own questions: assistant lines are "Created 3 flashcards
     # from ..." and carry nothing the model can use.
@@ -338,28 +376,59 @@ def ask(body: Question):
         db.update_conversation(conversation_id, title=question[:60])
 
     file_ids = db.conversation_file_ids(conversation_id)
-    study_set_request = study_tasks.is_broad_flashcard_request(question)
-    search_query = question
-    if study_set_request:
-        hits = retriever.representative_chunks(file_ids)
+    file_names = [f["filename"] for f in db.list_files() if f["file_id"] in set(file_ids)]
+
+    # 1. What is being asked? (no LLM: instant)
+    request = understand.parse(question)
+    if request.kind == "help":
+        return reply(help_message(file_names), "help")
+    if request.more and request.kind == "file_set":
+        topic = previous_topic(history)            # "give me 3 more" after "...about AI security"
+        if topic:
+            request = understand.Request("topic_set", question, topic=topic, count=request.count,
+                                         more=True, clamped_from=request.clamped_from)
+
+    # 2. Resolve follow-ups. History is used ONLY for real follow-ups: handing the
+    #    model "History of AI" while it answers "AI security" made it drift back.
+    follow_up = request.kind != "file_set" and generator.needs_rewrite(
+        request.topic, history, short_is_follow_up=request.kind == "question")
+    search_query = (generator.standalone_question(request.topic, history,
+                                                  short_is_follow_up=request.kind == "question")
+                    if follow_up else request.topic)
+    generation_history = history if follow_up else None
+
+    # 3. Retrieve evidence: enough for the number of cards asked for.
+    count = request.count
+    if request.kind == "file_set":
+        per_file = max(config.BROAD_CHUNKS_PER_FILE,
+                       -(-(count or 0) // max(len(file_ids), 1)) + 1)
+        hits = retriever.representative_chunks(
+            file_ids, per_file=per_file, max_chunks=max(config.BROAD_MAX_CHUNKS, (count or 0) + 4))
+        hits = [h for h in hits if not h["low_value"]] or hits
     else:
-        # "What about its complexity?" -> "What is the complexity of A* search?"
-        search_query = generator.standalone_question(question, history)
-        course_hits = retriever.search(search_query, file_ids=file_ids)
-        # Relevance is judged on everything, but exercise slides that only pose
-        # questions are not handed to the model as evidence (it would answer them).
+        k = max(config.TOP_K, (count or 0) + 3)
+        # Topic sets search a wider pool, then focus() keeps what is really on-topic.
+        pool = 2 * k if request.kind == "topic_set" else k
+        course_hits = retriever.search(search_query, k=pool, file_ids=file_ids)
+        # Relevance is judged on everything, but exercise slides and contents pages
+        # are not handed to the model as evidence.
         hits = ([h for h in course_hits if not h["low_value"]]
                 if retriever.is_relevant(course_hits) else [])
-
+        if request.kind == "topic_set":
+            hits = retriever.focus(hits, search_query, want=k)[:k]   # drop pages that only say "AI"
     if not hits:
-        db.add_message(conversation_id, "assistant", refusal_message, "refusal")
-        return {"answerable": False, "question": question, "message": refusal_message,
-                "conversation_id": conversation_id}
+        return reply(not_found_message(search_query, file_names), "refusal",
+                     search_query=search_query)
 
+    # 4. Generate, avoiding cards this chat already has.
+    existing = [{"front": c["front"], "back": c["back"]} for c in db.list_cards(conversation_id)]
+    # The set's name in the deck: the topic, the question, or "All attached files".
+    label = {"topic_set": search_query, "file_set": "All attached files"}.get(request.kind, question)
     try:
         result = generator.generate_cards(
-            search_query, hits, history=history,
-            mode="study_set" if study_set_request else "question")
+            search_query if request.kind == "question" else question, hits,
+            history=generation_history, mode=request.kind, count=count, avoid=existing,
+            topic=search_query if request.kind == "topic_set" else "")
     except generator.GenerationError as exc:
         print("Generation failed:", exc)
         message = (f"The local model ({config.LLM_MODEL}) is not responding. "
@@ -367,13 +436,21 @@ def ask(body: Question):
         db.add_message(conversation_id, "assistant", message, "error")
         raise HTTPException(status_code=503, detail=message) from exc
     if not result["answerable"]:
-        db.add_message(conversation_id, "assistant", refusal_message, "refusal")
-        return {"answerable": False, "question": question, "message": refusal_message,
-                "conversation_id": conversation_id}
+        return reply(not_found_message(search_query, file_names), "refusal",
+                     search_query=search_query)
 
+    made = len(result["cards"])
     sources = sorted({card["source"] for card in result["cards"]})
-    assistant_text = f"Created {len(result['cards'])} flashcards from " + ", ".join(sources)
-    assistant = db.add_message(conversation_id, "assistant", assistant_text, "success")
+    text = f"Created {made} flashcard{'s' if made != 1 else ''}"
+    if request.kind != "question":
+        text += f" about {_quote(label)}" if request.kind == "topic_set" else " from the attached files"
+    if count and made < count:
+        text += f" (you asked for {count}; the sources only supported {made} distinct ones)"
+    if request.clamped_from:
+        text += f" (I make at most {config.MAX_REQUESTED_CARDS} at a time)"
+    text += ". Sources: " + "; ".join(sources)
+    assistant = db.add_message(conversation_id, "assistant", text, "success")
     cards = db.add_cards(conversation_id, assistant["id"], result["cards"])
-    return {"answerable": True, "question": question, "search_query": search_query,
-            "cards": cards, "message": assistant_text, "conversation_id": conversation_id}
+    return {"answerable": True, "kind": "success", "question": question,
+            "search_query": search_query, "request": request.kind, "requested": count,
+            "label": label, "cards": cards, "message": text, "conversation_id": conversation_id}

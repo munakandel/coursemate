@@ -12,8 +12,8 @@ PROMPT = """You are a teaching assistant creating real question-and-answer flash
 {task}
 
 Rules:
-- If the context does not contain the answer, return exactly: {{"answerable": false}}
-- Otherwise create {min_c} to {max_c} flashcards.
+- If the context does not contain information for this, return exactly: {{"answerable": false}}
+- {count_rule}
 - Each card tests ONE fact, and every card tests a DIFFERENT fact. Never repeat a question.
 - "front" is a standalone study question ending with "?"; "back" is its answer.
 - Each answer is at most {max_w} words and is a complete sentence.
@@ -21,17 +21,13 @@ Rules:
 - Only state what the context actually says. Do not use outside knowledge. Do not invent sources.
 - Never add numbers, formulas or complexities that are not written in the context.
 {coverage_rule}
-
 Return JSON only, in this format:
 {{"answerable": true, "cards": [{{"front": "...?", "back": "...", "source": 1}}]}}
-
-Student's earlier questions (may clarify what "it"/"this" refers to; not evidence):
 {history}
-
 Context:
 {context}
 
-Question: {question}
+{request}
 """
 
 # Ollama structured output: the server constrains decoding to this shape, so the
@@ -96,20 +92,25 @@ def _chat(prompt, **options):
 
 
 # ---------------------------------------------------------------- follow-up questions
-def needs_rewrite(question, previous_questions):
-    """Only spend an LLM call when the question probably leans on earlier ones."""
+def needs_rewrite(question, previous_questions, short_is_follow_up=True):
+    """Only spend an LLM call when the question probably leans on earlier ones.
+
+    A very short question ("And BFS?") is usually a follow-up; a short TOPIC
+    ("AI security") is not, so callers passing topics set short_is_follow_up=False.
+    """
     return bool(previous_questions) and (
-        bool(_FOLLOW_UP.search(question)) or len(question.split()) <= 3)
+        bool(_FOLLOW_UP.search(question))
+        or (short_is_follow_up and len(question.split()) <= 3))
 
 
-def standalone_question(question, previous_questions):
+def standalone_question(question, previous_questions, short_is_follow_up=True):
     """Turn "what about its complexity?" into "What is the complexity of A* search?".
 
     Retrieval only sees this one string, so a follow-up that says "it" would
     otherwise search for nothing in particular. Falls back to the original on any
     problem; a failed rewrite must never block answering.
     """
-    if not needs_rewrite(question, previous_questions):
+    if not needs_rewrite(question, previous_questions, short_is_follow_up):
         return question
     prompt = REWRITE_PROMPT.format(
         history="\n".join(f"- {q}" for q in previous_questions[-3:]), question=question)
@@ -122,20 +123,40 @@ def standalone_question(question, previous_questions):
 
 
 # ---------------------------------------------------------------- prompt
-def build_prompt(question, hits, history=None, mode="question"):
+MODES = ("question", "topic_set", "file_set")
+
+
+def build_prompt(question, hits, history=None, mode="question", count=None, topic=""):
+    """`mode`: "question" (answer it), "topic_set" (cards about `topic`) or "file_set"
+    (a study set across the attached files). `count`: exact number of cards wanted.
+
+    Existing cards are deliberately NOT listed here: a 3B model given a "do not repeat
+    these" list copies it back as new cards. Repeats are filtered in validate().
+    """
+    mode = "file_set" if mode == "study_set" else mode
     context = "\n\n".join(f"[{i}] (from {h['source']})\n{h['text']}"
-                          for i, h in enumerate(hits, start=1))
-    history_text = "\n".join(f"- {q}" for q in (history or [])) or "(none)"
-    broad = mode == "study_set"
-    task = ("Create a useful study set from the attached-file evidence below. The user's request "
-            "is an instruction, so do not reject it for lacking a factual question."
-            if broad else "Answer the student's latest question using ONLY the evidence below.")
+                           for i, h in enumerate(hits, start=1))
+    if mode == "file_set":
+        task = ("Create a useful study set from the attached-file evidence below. The request "
+                "is an instruction, so do not reject it for lacking a factual question.")
+        request = f"Request: {question}"
+    elif mode == "topic_set":
+        task = (f'Create a study set about the topic "{topic}" using ONLY the evidence below. '
+                "Use only evidence that is about this topic; ignore unrelated blocks.")
+        request = f"Topic: {topic}"
+    else:
+        task = "Answer the student's question using ONLY the evidence below."
+        request = f"Question: {question}"
+    count_rule = (f"Create exactly {count} flashcard{'s' if count != 1 else ''}." if count
+                  else f"Create {config.MIN_CARDS} to {config.MAX_CARDS} flashcards.")
     coverage_rule = ("- You MUST include at least one card sourced from EACH filename represented "
-                     "in the evidence. A response that omits a represented file is invalid."
-                     if broad else "")
-    return PROMPT.format(min_c=config.MIN_CARDS, max_c=config.MAX_CARDS,
-                         max_w=config.MAX_CARD_WORDS, context=context, question=question,
-                         history=history_text, task=task, coverage_rule=coverage_rule)
+                     "in the evidence. A response that omits a represented file is invalid.\n"
+                     if mode == "file_set" else "")
+    history_text = ('\nEarlier questions in this chat (only to understand words like "it"; '
+                    "not evidence):\n" + "\n".join(f"- {q}" for q in history) + "\n") if history else ""
+    return PROMPT.format(task=task, count_rule=count_rule, max_w=config.MAX_CARD_WORDS,
+                         coverage_rule=coverage_rule, history=history_text,
+                         context=context, request=request)
 
 
 def parse_json(raw):
@@ -189,8 +210,34 @@ def trim_answer(text, max_words=config.MAX_CARD_WORDS):
     return cut.rstrip(",;:") + "…"
 
 
-def validate(data, hits, require_file_coverage=False):
-    """Keep only well-formed cards whose citation points at a retrieved block."""
+_BARE_ANSWER = re.compile(r"^\W*(?:yes|no|true|false|correct|incorrect|\S+)\W*$", re.I)
+_CARD_STOPWORDS = {"what", "is", "a", "an", "the", "of", "in", "to", "and", "does", "do", "how",
+                   "which", "why", "are", "for", "on", "by", "with", "it", "its", "be", "can"}
+
+
+def card_key(front):
+    """Content words of a card question, used to spot repeats and rephrasings."""
+    return frozenset(w for w in re.findall(r"[a-z0-9*]+", str(front).lower())
+                     if w not in _CARD_STOPWORDS)
+
+
+def is_repeat(text, others, threshold=0.75):
+    key = text if isinstance(text, frozenset) else card_key(text)
+    for other in others:
+        other_key = other if isinstance(other, frozenset) else card_key(other)
+        union = key | other_key
+        if union and len(key & other_key) / len(union) >= threshold:
+            return True
+    return False
+
+
+def validate(data, hits, require_file_coverage=False, limit=None, avoid=()):
+    """Keep only well-formed, new cards whose citation points at a retrieved block."""
+    limit = limit or config.MAX_CARDS
+    # `avoid`: existing/removed cards, as {"front", "back"} dicts or bare question strings.
+    avoid_keys = [card_key(a["front"] if isinstance(a, dict) else a) for a in avoid]
+    back_keys = [k for k in (card_key(a.get("back", "")) for a in avoid if isinstance(a, dict))
+                 if len(k) >= 4]
     if not isinstance(data, dict):
         return None
     if data.get("answerable") is False:
@@ -200,19 +247,22 @@ def validate(data, hits, require_file_coverage=False):
         return None
     cards = []
     seen_fronts = set()
+    seen_backs = set(back_keys)
     for c in raw_cards:
         if not isinstance(c, dict) or not c.get("front") or not c.get("back"):
             continue
-        if len(str(c["back"]).split()) < config.MIN_ANSWER_WORDS:   # bare "No" / "Yes"
-            continue
+        if _BARE_ANSWER.match(str(c["back"])):       # "No" / "Yes" / one word: teaches nothing
+            continue                                 # ("Security analytics" is a fine answer)
         hit = resolve_source(c.get("source"), hits)
         if hit is None:                              # invented or out-of-range citation
             continue
         front = str(c["front"]).strip()
-        front_key = re.sub(r"[^a-z0-9]+", " ", front.lower()).strip()
-        if front_key in seen_fronts:
-            continue
-        seen_fronts.add(front_key)
+        back_key = card_key(c["back"])
+        if (is_repeat(front, seen_fronts) or is_repeat(front, avoid_keys)
+                or (len(back_key) >= 4 and is_repeat(back_key, seen_backs))):
+            continue                       # duplicate, rephrasing (same answer), or removed card
+        seen_fronts.add(card_key(front))
+        seen_backs.add(back_key)
         cards.append({"front": front, "back": trim_answer(c["back"]),
                       "source": hit["source"], "source_url": hit.get("source_url"),
                       "file_id": hit.get("file_id")})
@@ -220,23 +270,51 @@ def validate(data, hits, require_file_coverage=False):
         return None
     required_file_ids = {h.get("file_id") for h in hits if h.get("file_id")}
     covered_file_ids = {card["file_id"] for card in cards}
-    if (require_file_coverage and len(required_file_ids) <= config.MAX_CARDS
+    if (require_file_coverage and len(required_file_ids) <= limit
             and not required_file_ids.issubset(covered_file_ids)):
         return None
     for card in cards:
         card.pop("file_id")
-    return {"answerable": True, "cards": cards[:config.MAX_CARDS]}
+    return {"answerable": True, "cards": cards[:limit]}
 
 
-def generate_cards(question, hits, history=None, mode="question", retries=1):
+def generate_cards(question, hits, history=None, mode="question", count=None, avoid=(),
+                   topic="", retries=1):
     """Returns {"answerable": True, "cards": [...]} or {"answerable": False}.
 
-    `history` is a list of the student's earlier questions (strings).
+    `avoid` holds questions the chat already has or the student removed; cards that
+    repeat or rephrase them are dropped. When `count` is given and fewer valid cards
+    come back (a 3B model often stops at 2), the model is asked for the missing ones
+    preferring evidence blocks no kept card cites yet, so it has new facts to work
+    from instead of the ones it already used. Up to config.TOP_UP_ROUNDS extra calls.
     """
-    prompt = build_prompt(question, hits, history, mode)
+    mode = "file_set" if mode == "study_set" else mode
+    limit = count or config.MAX_CARDS
+    avoid = list(avoid)
+
+    def attempt(n, evidence, exclude, coverage):
+        prompt = build_prompt(question, evidence, history, mode, count=n, topic=topic)
+        return validate(parse_json(_chat(prompt, format=CARD_SCHEMA)), evidence,
+                        require_file_coverage=coverage, limit=n or limit, avoid=exclude)
+
+    result = None
     for _ in range(retries + 1):
-        raw = _chat(prompt, format=CARD_SCHEMA)
-        result = validate(parse_json(raw), hits, require_file_coverage=(mode == "study_set"))
+        result = attempt(count, hits, avoid, mode == "file_set")
         if result is not None:
-            return result
-    return {"answerable": False}                    # still invalid: refuse rather than guess
+            break
+    if not result or not result["answerable"]:
+        return {"answerable": False}               # still invalid: refuse rather than guess
+
+    cards = result["cards"]
+    for _ in range(config.TOP_UP_ROUNDS if count else 0):
+        missing = count - len(cards)
+        if missing <= 0:
+            break
+        cited = {c["source"] for c in cards}
+        # Prefer blocks no card cites yet; one dense slide can still hold more facts.
+        fresh = [h for h in hits if h["source"] not in cited] or hits
+        extra = attempt(missing, fresh, avoid + cards, False)
+        if not extra or not extra["answerable"] or not extra["cards"]:
+            break                                   # the evidence has nothing more to give
+        cards += extra["cards"]
+    return {"answerable": True, "cards": cards[:limit]}

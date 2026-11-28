@@ -38,6 +38,8 @@ HYBRID_SEARCH = True         # fuse keyword (BM25) and vector rankings
 HYBRID_CANDIDATES = 20       # candidates taken from each ranking before fusion
 RRF_K = 60                   # Reciprocal Rank Fusion constant (standard value)
 DUPLICATE_CONTAINMENT = 0.9  # chunks whose words are >= 90% inside another = same slide
+TOPIC_MARGIN = 0.08          # topic sets: keep chunks within this of the best similarity
+                             # (or that contain a distinctive topic word)
 RELEVANCE_THRESHOLD = 0.35   # best cosine similarity must reach this, else refuse.
                              # Tune this in Stage 3 with in/out-of-content questions.
 BROAD_CHUNKS_PER_FILE = 4    # balanced coverage for "generate flashcards" requests
@@ -48,9 +50,10 @@ LLM_MODEL = "llama3.2:3b"
 LLM_TEMPERATURE = 0.2        # low = more factual, less creative
 LLM_NUM_CTX = 8192           # context window; a 12-chunk study set needs ~4-5k tokens
 HISTORY_QUESTIONS = 4        # earlier student questions given to the model
-MIN_CARDS, MAX_CARDS = 2, 5
+MIN_CARDS, MAX_CARDS = 2, 5  # when the student doesn't say how many
+MAX_REQUESTED_CARDS = 10     # "make 50 flashcards" is capped (a 3B model on CPU is slow)
+TOP_UP_ROUNDS = 2            # extra calls when the model returns fewer cards than asked
 MAX_CARD_WORDS = 60
-MIN_ANSWER_WORDS = 3         # drop bare "Yes"/"No" answers: they teach nothing
 
 # --- Webpages pasted as sources ---
 WEBPAGE_TIMEOUT = 15             # seconds

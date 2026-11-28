@@ -10,7 +10,8 @@ HITS = [
 ]
 
 
-def card(source, front="What is A*?", back="A best-first search using f = g + h."):
+def card(source, front="What is A*?", back=None):
+    back = back or "It says " + " ".join(reversed(front.rstrip("?").split())) + " clearly."
     return {"front": front, "back": back, "source": source}
 
 
@@ -38,7 +39,7 @@ def test_unretrieved_page_is_not_remapped_by_substring():
 def test_validate_keeps_good_cards_and_fills_source_from_the_hit():
     result = generator.validate({"answerable": True, "cards": [card(3)]}, HITS)
     assert result["answerable"]
-    assert result["cards"] == [{"front": "What is A*?", "back": "A best-first search using f = g + h.",
+    assert result["cards"] == [{"front": "What is A*?", "back": "It says A* is What clearly.",
                                 "source": "Notes.pptx, slide 3", "source_url": "https://x.test"}]
 
 
@@ -110,3 +111,26 @@ def test_prompt_numbers_the_evidence_blocks():
     assert "[3] (from Notes.pptx, slide 3)" in prompt
     assert "- What is BFS?" in prompt
     assert f"{config.MIN_CARDS} to {config.MAX_CARDS}" in prompt
+
+
+def test_short_but_real_answers_are_kept():
+    data = {"answerable": True, "cards": [card(1, front="What field studies this?", back="Security analytics"),
+                                          card(2, front="Is it optimal?", back="Yes.")]}
+    assert [c["back"] for c in generator.validate(data, HITS)["cards"]] == ["Security analytics"]
+
+
+def test_a_rephrased_question_with_the_same_answer_is_a_repeat():
+    existing = [{"front": "What is the main goal of UEBA?",
+                 "back": "To better protect enterprises from complex cybersecurity threats."}]
+    data = {"answerable": True, "cards": [
+        card(1, front="What role does UEBA play for enterprises?",
+             back="to better protect enterprises from today's complex cybersecurity threats."),
+        card(2, front="What does predictive analytics find?", back="Where threats are likely to appear next.")]}
+    result = generator.validate(data, HITS, avoid=existing)
+    assert [c["front"] for c in result["cards"]] == ["What does predictive analytics find?"]
+
+
+def test_prompt_never_lists_existing_cards():
+    prompt = generator.build_prompt("q", HITS, mode="topic_set", count=3, topic="A*")
+    assert "Create exactly 3 flashcards." in prompt and "Topic: A*" in prompt
+    assert "already" not in prompt.lower()

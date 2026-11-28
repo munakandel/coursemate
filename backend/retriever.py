@@ -97,8 +97,23 @@ of on or that the their them then there these they this to was what when where w
 why will with you your about into than also more most such each other""".split())
 
 
+# Longest first. Light stemming so "security", "secure" and "securing" match, and
+# "networks" matches "network". Keyword-side only; embeddings handle meaning.
+_SUFFIXES = ("izations", "ization", "ational", "fulness", "iveness", "ations", "ation", "ities",
+             "ity", "ings", "ing", "ies", "ied", "ers", "er", "ed", "es", "ly", "s", "e")
+
+
+def stem(token):
+    if not token.isalpha() or len(token) <= 4:
+        return token                                # "a*", "c++", "q", "data" stay as they are
+    for suffix in _SUFFIXES:
+        if token.endswith(suffix) and len(token) - len(suffix) >= 4:
+            return token[:-len(suffix)]
+    return token
+
+
 def tokenize(text):
-    return [t for t in _TOKEN.findall(text.lower()) if t not in _STOPWORDS]
+    return [stem(t) for t in _TOKEN.findall(text.lower()) if t not in _STOPWORDS]
 
 
 def _rows(res):
@@ -220,6 +235,40 @@ def diversify(hits, k, min_containment=config.DUPLICATE_CONTAINMENT):
     return kept
 
 
+def focus(hits, topic, want=0, margin=config.TOPIC_MARGIN):
+    """For a topic study set, keep only evidence that is really about the topic.
+
+    A chunk stays if it contains ALL of the topic's words (stemmed), or if it is
+    nearly as similar as the best chunk. "AI security" otherwise pulls in every page
+    that merely says "AI", and the model writes history cards from them. Words found
+    in nearly every candidate ("ai" in an AI paper) are not required.
+
+    If that leaves fewer than `want` chunks, chunks containing the topic's most
+    specific word (the one in the fewest candidates: "security", not "ai") are added,
+    best-ranked first.
+    """
+    terms = set(tokenize(topic)) - _common_terms(hits)
+    best = best_similarity(hits)
+    tokens = [set(tokenize(h["text"])) for h in hits]
+    keep = [(h["similarity"] or 0) >= best - margin or bool(terms and terms <= t)
+            for h, t in zip(hits, tokens)]
+    if terms and sum(keep) < want:
+        specific = min(terms, key=lambda term: (sum(term in t for t in tokens), -len(term)))
+        for i, t in enumerate(tokens):
+            if sum(keep) >= want:
+                break
+            if not keep[i] and specific in t:
+                keep[i] = True
+    kept = [h for h, k in zip(hits, keep) if k]
+    return kept or hits
+
+
+def _common_terms(hits, share=0.8):
+    """Words found in most of the retrieved chunks ("ai" in an AI paper) don't pick a topic."""
+    counts = Counter(t for h in hits for t in set(tokenize(h["text"])))
+    return {t for t, n in counts.items() if hits and n / len(hits) >= share}
+
+
 def best_similarity(hits):
     return max((h["similarity"] for h in hits if h["similarity"] is not None), default=0.0)
 
@@ -229,7 +278,8 @@ def is_relevant(hits):
     return best_similarity(hits) >= config.RELEVANCE_THRESHOLD
 
 
-def representative_chunks(file_ids, per_file=config.BROAD_CHUNKS_PER_FILE):
+def representative_chunks(file_ids, per_file=config.BROAD_CHUNKS_PER_FILE,
+                          max_chunks=config.BROAD_MAX_CHUNKS):
     """Return evenly distributed chunks from every file for broad study-set requests.
 
     A broad instruction such as "generate flashcards" has no topical search terms.
@@ -266,7 +316,7 @@ def representative_chunks(file_ids, per_file=config.BROAD_CHUNKS_PER_FILE):
     # the first document before seeing evidence from the next one.
     hits = [file_hits[i] for i in range(per_file) for file_hits in by_file
             if i < len(file_hits)]
-    return hits[:config.BROAD_MAX_CHUNKS]
+    return hits[:max_chunks]
 
 
 if __name__ == "__main__":

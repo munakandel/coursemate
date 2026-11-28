@@ -51,3 +51,19 @@ def test_bm25_ranks_the_chunk_with_the_rare_exact_term_first(monkeypatch):
     ranked = retriever.bm25_search("How does Q-learning work?", file_ids=["f"])
     assert ranked[0][0] == "c2"
     assert retriever.bm25_search("the and of", file_ids=["f"]) == []    # only stopwords
+
+
+def test_stemming_matches_word_forms_but_keeps_short_and_symbolic_tokens():
+    assert {retriever.stem(w) for w in ("security", "secure", "securing")} == {"secur"}
+    assert retriever.stem("networks") == retriever.stem("network")
+    assert [retriever.stem(w) for w in ("a*", "c++", "data", "ai")] == ["a*", "c++", "data", "ai"]
+
+
+def test_focus_drops_pages_that_only_share_the_generic_word():
+    hits = [hit("AI security analytics detect threats", 0.63, "p1"),
+            hit("AI history began with Turing and Shannon", 0.47, "p8"),
+            hit("security teams use behavioral analytics", 0.45, "p11"),
+            hit("AI in the 1980s had winters", 0.44, "p8b")]
+    assert [h["source"] for h in retriever.focus(hits, "AI security")] == ["p1"]
+    # Asked for more evidence: add pages with the most specific word ("security"), not "AI".
+    assert [h["source"] for h in retriever.focus(hits, "AI security", want=2)] == ["p1", "p11"]

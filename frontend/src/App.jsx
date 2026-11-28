@@ -180,7 +180,7 @@ export default function App() {
       const response = await askQuestion(question, conversationId)
       // The backend has saved the reply either way; only paint it if it's still on screen.
       if (!isActive(conversationId)) return
-      say('assistant', response.message, response.answerable ? 'success' : 'refusal')
+      say('assistant', response.message, response.kind || (response.answerable ? 'success' : 'refusal'))
       if (response.answerable) {
         setCards((previous) => [...previous, ...response.cards])
         setFocusId(response.cards[0].id)
