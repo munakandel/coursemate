@@ -5,7 +5,7 @@ Try retrieval from the command line after uploading files:
     python retriever.py "What is A* search?"
 """
 import sys
-
+import threading
 import chromadb
 from sentence_transformers import SentenceTransformer
 
@@ -13,12 +13,14 @@ import config
 
 _model = None
 _collection = None
+_init_lock = threading.Lock()   # two uploads at once must not open the model/DB twice
 
 
 def get_model():
     global _model
-    if _model is None:
-        _model = SentenceTransformer(config.EMBED_MODEL)  # downloaded once, then offline
+    with _init_lock:
+        if _model is None:
+            _model = SentenceTransformer(config.EMBED_MODEL)  # downloaded once, then offline
     return _model
 
 
@@ -28,10 +30,11 @@ def embed(texts):
 
 def get_collection():
     global _collection
-    if _collection is None:
-        client = chromadb.PersistentClient(path=str(config.CHROMA_DIR))
-        _collection = client.get_or_create_collection(
-            config.COLLECTION_NAME, metadata={"hnsw:space": "cosine"})
+    with _init_lock:
+        if _collection is None:
+            client = chromadb.PersistentClient(path=str(config.CHROMA_DIR))
+            _collection = client.get_or_create_collection(
+                config.COLLECTION_NAME, metadata={"hnsw:space": "cosine"})
     return _collection
 
 

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import FilesPanel from './components/FilesPanel'
 import ChatPanel from './components/ChatPanel'
 import FlashcardDeck from './components/FlashcardDeck'
@@ -23,7 +23,7 @@ export default function App() {
   const [loading, setLoading] = useState(false)
   const [focusId, setFocusId] = useState(null)
   const [tab, setTab] = useState('deck')               // mobile only: files | deck | chat
-
+  const uploadQueue = useRef(Promise.resolve())        // uploads run one after another
   const say = (role, text, kind) => setMessages((m) => [...m, { id: msgId(), role, text, kind }])
 
   // Save cards so a page refresh keeps the deck.
@@ -35,16 +35,22 @@ export default function App() {
     getFiles().then((d) => setFiles(d.files)).catch((e) => say('bot', e.message, 'error'))
   }, [])
 
-  const handleUpload = async (file) => {
+  // Every dropped file shows up right away as "Waiting…". Files are then uploaded
+  // one at a time: "Uploading…" while it's their turn, then "Ready" (or "Error").
+  const handleUpload = (file) => {
     const tempId = 'tmp_' + msgId()
-    setFiles((f) => [...f, { file_id: tempId, filename: file.name, status: 'uploading', chunks: 0 }])
-    try {
-      const saved = await uploadFile(file)
-      setFiles((f) => f.map((x) => (x.file_id === tempId ? saved : x)))
-    } catch (e) {
-      setFiles((f) => f.filter((x) => x.file_id !== tempId))
-      say('bot', `Upload failed for ${file.name}: ${e.message}`, 'error')
-    }
+    setFiles((f) => [...f, { file_id: tempId, filename: file.name, status: 'waiting', chunks: 0 }])
+
+    uploadQueue.current = uploadQueue.current.then(async () => {
+      setFiles((f) => f.map((x) => (x.file_id === tempId ? { ...x, status: 'uploading' } : x)))
+      try {
+        const saved = await uploadFile(file)
+        setFiles((f) => f.map((x) => (x.file_id === tempId ? saved : x)))
+      } catch (e) {
+        setFiles((f) => f.filter((x) => x.file_id !== tempId))
+        say('bot', `Upload failed for ${file.name}: ${e.message}`, 'error')
+      }
+    })
   }
 
   const handleDelete = async (file) => {

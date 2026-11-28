@@ -5,6 +5,7 @@ Docs:  http://localhost:8000/docs
 """
 import json
 import shutil
+import threading
 import uuid
 from pathlib import Path
 
@@ -31,6 +32,11 @@ config.CHROMA_DIR.mkdir(parents=True, exist_ok=True)
 
 
 # ---------------------------------------------------------------- file registry
+# Uploads run in parallel threads, so every read-modify-write of files.json
+# holds this lock. Otherwise two uploads at once can corrupt the file.
+_files_lock = threading.Lock()
+
+
 def load_files():
     if config.FILES_DB.exists():
         return json.loads(config.FILES_DB.read_text())
@@ -38,11 +44,22 @@ def load_files():
 
 
 def save_files(files):
-    config.FILES_DB.write_text(json.dumps(files, indent=2))
+    tmp = config.FILES_DB.with_suffix(".tmp")      # write a temp file, then swap it in
+    tmp.write_text(json.dumps(files, indent=2))
+    tmp.replace(config.FILES_DB)
 
 
+def add_file(entry):
+    with _files_lock:
+        save_files(load_files() + [entry])
 def update_file(entry):
-    save_files([entry if f["file_id"] == entry["file_id"] else f for f in load_files()])
+    with _files_lock:
+        save_files([entry if f["file_id"] == entry["file_id"] else f for f in load_files()])
+
+
+def remove_file(file_id):
+    with _files_lock:
+        save_files([f for f in load_files() if f["file_id"] != file_id])
 
 
 # ---------------------------------------------------------------- endpoints
@@ -63,8 +80,7 @@ def upload(file: UploadFile = File(...)):
         shutil.copyfileobj(file.file, out)
 
     entry = {"file_id": file_id, "filename": name, "status": "indexing", "chunks": 0}
-    save_files(load_files() + [entry])
-
+    add_file(entry)
     try:
         chunks = ingest.make_chunks(saved)
         for c in chunks:  # show the original file name in sources, not the saved name
@@ -85,19 +101,21 @@ def upload(file: UploadFile = File(...)):
 
 @app.get("/files")
 def list_files():
-    return {"files": load_files()}
+    with _files_lock:
+        return {"files": load_files()}
 
 
 @app.delete("/files/{file_id}")
 def delete_file(file_id: str):
-    files = load_files()
-    if not any(f["file_id"] == file_id for f in files):
-        raise HTTPException(status_code=404, detail="File not found")
-    retriever.delete_file_chunks(file_id)
-    for p in config.UPLOAD_DIR.glob(f"{file_id}_*"):
-        p.unlink()
-    save_files([f for f in files if f["file_id"] != file_id])
-    return {"deleted": file_id}
+        with _files_lock:
+           files = load_files()
+        if not any(f["file_id"] == file_id for f in files):
+           raise HTTPException(status_code=404, detail="File not found")
+        retriever.delete_file_chunks(file_id)
+        for p in config.UPLOAD_DIR.glob(f"{file_id}_*"):
+            p.unlink()
+        remove_file(file_id)    
+        return {"deleted": file_id}
 
 
 class Question(BaseModel):

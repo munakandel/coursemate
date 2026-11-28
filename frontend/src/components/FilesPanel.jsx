@@ -1,11 +1,11 @@
 import { useRef, useState } from 'react'
 
-const STATUS_LABEL = { indexing: 'Indexing…', ready: 'Ready', error: 'Error', uploading: 'Uploading…' }
-
+const STATUS_LABEL = { waiting: 'Waiting…', uploading: 'Uploading…', indexing: 'Indexing…', ready: 'Ready', error: 'Error' }
 export default function FilesPanel({ files, onUpload, onDelete }) {
   const inputRef = useRef(null)
   const [dragging, setDragging] = useState(false)
 
+  // App.jsx queues the files and uploads them one at a time.
   const handleFiles = (list) => {
     Array.from(list).forEach((f) => onUpload(f))
   }
@@ -53,7 +53,7 @@ export default function FilesPanel({ files, onUpload, onDelete }) {
                   {f.status === 'ready' && ` · ${f.chunks} chunks`}
                 </span>
               </div>
-              {f.status !== 'uploading' && (
+              {f.status !== 'uploading' && f.status !== 'waiting' && (
                 <button className="icon-btn" onClick={() => onDelete(f)} aria-label={`Delete ${f.filename}`} title="Delete">
                   ✕
                 </button>
