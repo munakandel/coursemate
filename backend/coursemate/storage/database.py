@@ -129,9 +129,16 @@ def init_db():
     ensure_conversation()
 
 
+LEGACY_FILES_IMPORTED = "legacy_files_imported"
+
+
 def _migrate_legacy_files():
-    """Import the old files.json registry once, without deleting it."""
-    if not config.FILES_DB.exists():
+    """Import the old files.json registry once, without deleting it.
+
+    A marker in app_settings records the import, so a file the student deletes later
+    is not brought back from files.json on the next startup.
+    """
+    if get_setting(LEGACY_FILES_IMPORTED) or not config.FILES_DB.exists():
         return
     try:
         legacy = json.loads(config.FILES_DB.read_text(encoding="utf-8"))
@@ -145,6 +152,8 @@ def _migrate_legacy_files():
                 (item["file_id"], item["filename"], item.get("status", "ready"),
                  item.get("chunks", 0), now()),
             )
+        con.execute("INSERT OR REPLACE INTO app_settings(key, value) VALUES (?, ?)",
+                    (LEGACY_FILES_IMPORTED, now()))
 
 
 # ---------------------------------------------------------------- conversations
@@ -273,22 +282,28 @@ def conversation_file_ids(conversation_id):
 
 
 # ---------------------------------------------------------------- messages
-def add_message(conversation_id, role, content, kind=None):
+def _insert_message(con, conversation_id, role, content, kind):
     mid = "msg_" + uuid.uuid4().hex[:12]
     stamp = now()
-    with connect() as con:
-        con.execute("INSERT INTO messages (id, conversation_id, role, content, kind, created_at) "
-                    "VALUES (?, ?, ?, ?, ?, ?)", (mid, conversation_id, role, content, kind, stamp))
-    touch_conversation(conversation_id)
+    con.execute("INSERT INTO messages (id, conversation_id, role, content, kind, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?)", (mid, conversation_id, role, content, kind, stamp))
     return {"id": mid, "role": role, "text": content, "kind": kind, "created_at": stamp}
 
 
+def add_message(conversation_id, role, content, kind=None):
+    with connect() as con:
+        message = _insert_message(con, conversation_id, role, content, kind)
+    touch_conversation(conversation_id)
+    return message
+
+
 def list_messages(conversation_id, limit=100):
+    """The latest `limit` messages, oldest first."""
     with connect() as con:
         rows = con.execute("""SELECT id, role, content AS text, kind, created_at FROM messages
-            WHERE conversation_id = ? ORDER BY created_at, rowid LIMIT ?""",
+            WHERE conversation_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?""",
             (conversation_id, limit)).fetchall()
-    return [dict(r) for r in rows]
+    return [dict(r) for r in reversed(rows)]
 
 
 def recent_messages(conversation_id, limit=8):
@@ -299,24 +314,27 @@ def recent_messages(conversation_id, limit=8):
 
 
 # ---------------------------------------------------------------- flashcards
-def add_cards(conversation_id, message_id, cards, label=None):
-    stamp = now()
-    saved = []
+def add_reply_with_cards(conversation_id, text, cards, label=None):
+    """Save an assistant success message and its card set in one transaction, so a
+    failed write never leaves a "Created 3 flashcards" message with no cards."""
     with connect() as con:
+        message = _insert_message(con, conversation_id, "assistant", text, "success")
+        stamp = message["created_at"]
+        saved = []
         for card in cards:
             cid = "c_" + uuid.uuid4().hex[:10]
-            item = {"id": cid, "message_id": message_id, "label": label,
+            item = {"id": cid, "message_id": message["id"], "label": label,
                     "front": card["front"], "back": card["back"],
                     "source": card["source"], "source_url": card.get("source_url"),
                     "status": "unread", "created_at": stamp}
             con.execute("""INSERT INTO flashcards
                 (id, conversation_id, message_id, front, back, source, source_url, status, label,
                  created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                (cid, conversation_id, message_id, item["front"], item["back"],
+                (cid, conversation_id, message["id"], item["front"], item["back"],
                  item["source"], item["source_url"], item["status"], label, stamp))
             saved.append(item)
     touch_conversation(conversation_id)
-    return saved
+    return message, saved
 
 
 def list_cards(conversation_id=None, include_removed=False):

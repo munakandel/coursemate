@@ -110,6 +110,8 @@ export default function FlashcardDeck({
                     className={`flashcard ${isRevealed ? 'revealed' : ''} ${card.status === 'done' ? 'done' : ''}`}
                     onClick={() => flip(card.id)}
                     onKeyDown={(event) => {
+                      // Keys pressed on the card's own buttons belong to those buttons.
+                      if (event.target !== event.currentTarget) return
                       if (event.key === 'Enter' || event.key === ' ') {
                         event.preventDefault(); flip(card.id)
                       }

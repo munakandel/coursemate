@@ -79,8 +79,7 @@ def ask(conversation, question):
     # 5. Save as one set, named after the topic, the question, or "All attached files".
     label = {"topic_set": search_query, "file_set": "All attached files"}.get(request.kind, question)
     text = success_message(request, label, result["cards"])
-    assistant = db.add_message(conversation_id, "assistant", text, "success")
-    cards = db.add_cards(conversation_id, assistant["id"], result["cards"], label=label)
+    _, cards = db.add_reply_with_cards(conversation_id, text, result["cards"], label=label)
     return {"answerable": True, "kind": "success", "question": question,
             "search_query": search_query, "request": request.kind, "requested": request.count,
             "label": label, "cards": cards, "message": text, "conversation_id": conversation_id,

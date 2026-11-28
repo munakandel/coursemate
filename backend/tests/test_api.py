@@ -342,3 +342,36 @@ def test_requests_must_name_their_chat(client, conversation):
     assert client.post("/upload", files={"file": ("a.pdf", make_pdf(LECTURE))}).status_code == 422
     empty = client.post("/ask", json={"question": "  ", "conversation_id": conversation}).json()
     assert empty["kind"] == "help" and empty["answerable"] is False
+
+
+def test_reopening_a_long_chat_shows_its_latest_messages(client, conversation):
+    # Regression: the 100-message page used to be the OLDEST 100, so new messages vanished.
+    for i in range(101):
+        db.add_message(conversation, "user", f"message {i}")
+    messages = client.get(f"/conversations/{conversation}").json()["messages"]
+    assert len(messages) == 100
+    assert messages[0]["text"] == "message 1" and messages[-1]["text"] == "message 100"
+
+
+def test_legacy_files_are_imported_once_so_deleted_ones_stay_deleted(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "DATABASE_PATH", tmp_path / "legacy.db")
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(config, "FILES_DB", tmp_path / "files.json")
+    config.FILES_DB.write_text('[{"file_id": "old1", "filename": "Old.pdf", "chunks": 3}]',
+                               encoding="utf-8")
+    db.init_db()
+    assert db.get_file("old1")["filename"] == "Old.pdf"
+    db.delete_file("old1")
+    db.init_db()                                     # restart: files.json is still there
+    assert db.get_file("old1") is None
+    assert config.FILES_DB.exists()
+
+
+def test_a_failed_card_write_leaves_no_success_message(client, conversation):
+    good = {"front": "What does A* use?", "back": "Path cost and heuristic.", "source": "x, page 1"}
+    broken = {"front": "Missing its source", "back": "..."}
+    with pytest.raises(KeyError):
+        db.add_reply_with_cards(conversation, "Created 2 flashcards", [good, broken], label="A*")
+    detail = client.get(f"/conversations/{conversation}").json()
+    assert not [m for m in detail["messages"] if m["kind"] == "success"]
+    assert detail["cards"] == []
