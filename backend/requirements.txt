@@ -1,13 +1,15 @@
-# All free and open source
-fastapi>=0.110          # REST API
-uvicorn[standard]>=0.27 # runs the API server
-python-multipart        # lets FastAPI accept file uploads
-pymupdf>=1.24           # PDF text extraction (import name: fitz)
-python-pptx>=0.6.23     # PPTX text extraction
-chromadb>=0.5           # local vector database
-sentence-transformers>=2.7  # local embedding models
-ollama>=0.3             # Python client for the local Ollama LLM
-certifi                 # CA bundle for fetching pasted webpages over HTTPS
-google-api-python-client>=2.150  # optional Google Drive import
-google-auth-oauthlib>=1.2
-mcp>=2,<3                 # optional stdio MCP adapter
+# Core: everything needed to upload files, paste webpages and make flashcards.
+# All free and open source. Upper bounds stop a future major release from
+# silently breaking a fresh install; raise them after testing.
+fastapi>=0.110,<1               # REST API
+uvicorn[standard]>=0.27,<1      # runs the API server
+python-multipart>=0.0.9,<1      # lets FastAPI accept file uploads
+pymupdf>=1.24,<3                # PDF text extraction (import name: fitz / pymupdf)
+python-pptx>=0.6.23,<2          # PPTX text extraction
+chromadb>=0.5,<2                # local vector database
+sentence-transformers>=2.7,<7   # local embedding models
+ollama>=0.4,<1                  # local LLM client (0.4+ for JSON-schema output)
+certifi                         # CA bundle for fetching pasted webpages over HTTPS
+
+# Optional extras (Google Drive import, MCP server): requirements-optional.txt
+# Tests: requirements-dev.txt
