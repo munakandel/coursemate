@@ -1,116 +1,73 @@
-# CourseMate API Contract (v1)
+# CourseMate API Contract (v2)
 
-Agreed in Stage 1 so the backend and frontend can be built in parallel.
-Base URL during development: `http://localhost:8000`
-Change this file only after the whole team agrees.
+Base URL during development: `http://localhost:8000`.
 
----
+## Conversations and history
 
-## 1. Upload a file
+- `GET /conversations` lists conversations with message and card counts.
+- `POST /conversations` with `{"title":"New conversation"}` creates one.
+- `GET /conversations/{id}` returns conversation metadata, `attached_file_ids`, `messages`, and `cards`.
+- `PATCH /conversations/{id}` updates `title` or `web_enabled`.
+- `PUT /conversations/{id}/files` with `{"file_ids":["f_123"]}` replaces the attached-file set.
 
-`POST /upload` (multipart form, field name `file`; accepts `.pdf` and `.pptx` only)
+Messages and cards are stored in `backend/data/coursemate.db`.
 
-Success `200`:
-```json
-{
-  "file_id": "f_3a9c",
-  "filename": "Lecture3_Search.pptx",
-  "status": "ready",
-  "chunks": 42
-}
-```
+## Files
 
-Error `400`:
-```json
-{ "error": "Only PDF and PPTX files are supported." }
-```
+`POST /upload` accepts multipart fields `file` and `conversation_id`. PDF and PPTX are supported. The returned object contains `file_id`, `filename`, `status`, and `chunks`.
 
----
+- `GET /files` lists the local library.
+- `DELETE /files/{file_id}` removes the file and its indexed chunks.
 
-## 2. List uploaded files
+## Ask
 
-`GET /files`
+`POST /ask`:
 
 ```json
 {
-  "files": [
-    { "file_id": "f_3a9c", "filename": "Lecture3_Search.pptx", "status": "ready", "chunks": 42 },
-    { "file_id": "f_7b21", "filename": "Chapter4_Heuristics.pdf", "status": "ready", "chunks": 18 }
-  ]
+  "question": "What makes an A* heuristic admissible?",
+  "conversation_id": "conv_123",
+  "allow_web": false
 }
 ```
 
-`status` is one of: `"indexing"`, `"ready"`, `"error"`.
+Successful response:
 
----
-
-## 3. Delete a file
-
-`DELETE /files/{file_id}`
-
-```json
-{ "deleted": "f_3a9c" }
-```
-
-Also removes that file's chunks from the vector database.
-
----
-
-## 4. Ask a question
-
-`POST /ask`
-
-Request:
-```json
-{ "question": "What is A* search?" }
-```
-
-### 4a. Answer found in the uploaded content
 ```json
 {
   "answerable": true,
-  "question": "What is A* search?",
+  "question": "What makes an A* heuristic admissible?",
+  "message": "Created 2 flashcards from Lecture.pdf, page 4",
+  "conversation_id": "conv_123",
+  "web_searched": false,
   "cards": [
     {
-      "id": "c_001",
-      "title": "What A* does",
-      "content": "A* is a best-first search that finds the lowest-cost path from start to goal.",
-      "source": "Lecture3_Search.pptx, slide 12"
-    },
-    {
-      "id": "c_002",
-      "title": "The A* formula",
-      "content": "A* ranks nodes by f(n) = g(n) + h(n): cost so far plus estimated cost to the goal.",
-      "source": "Lecture3_Search.pptx, slide 13"
+      "id": "c_123",
+      "front": "When is a heuristic admissible?",
+      "back": "It never overestimates the true remaining cost.",
+      "source": "Lecture.pdf, page 4",
+      "source_url": null,
+      "status": "unread"
     }
   ]
 }
 ```
 
-Rules:
-- 2 to 5 cards per question.
-- Each card: one idea, `content` at most 60 words.
-- `source` is always `"<filename>, slide N"` or `"<filename>, page N"`.
-- Card `id`s are unique across the whole session.
+When `allow_web` is true, CourseMate also queries the configured SearXNG instance. Web cards contain a URL in `source_url`. Without relevant course or web evidence, `answerable` is false.
 
-### 4b. Answer NOT in the uploaded content
-```json
-{
-  "answerable": false,
-  "question": "What is blockchain?",
-  "message": "I can't give an answer. You need to upload content related to this question."
-}
-```
+## Flashcards
 
-The frontend shows `message` in the chat and creates no cards.
-The message text must stay exactly as written above.
+- `GET /flashcards?conversation_id={id}` lists saved cards.
+- `PATCH /flashcards/{id}` accepts `{"status":"done"}` or `{"status":"unread"}`.
+- `DELETE /conversations/{id}/flashcards` clears that conversation's card history.
 
----
+## Google Drive
 
-## Frontend-only card state (not sent to the backend)
+- `GET /google/status`
+- `GET /google/connect`
+- `GET /google/callback` is the OAuth redirect.
+- `GET /google/files?q={query}`
+- `POST /google/import` with `{"conversation_id":"conv_123","file_id":"google-id"}`
+- `DELETE /google/connection`
 
-The frontend adds two fields when it stores a card:
-```json
-{ "...card fields...", "question": "What is A* search?", "status": "unread" }
-```
-`status` is `"unread"` or `"done"` (crossed off).
+Google Drive routes require `backend/client_secret.json` and the optional Google packages in `backend/requirements.txt`.
