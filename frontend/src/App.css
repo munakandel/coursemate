@@ -403,6 +403,17 @@ a.card-source:hover {
 }
 
 /* ---------- chat ---------- */
+
+.chat-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+}
+
+.chat-header .text-btn {
+  font-size: 13px;
+}
+
 .messages {
   flex: 1;
   overflow-y: auto;

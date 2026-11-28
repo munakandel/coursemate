@@ -6,6 +6,8 @@ import { askQuestion, deleteFile, getFiles, uploadFile, USE_MOCK } from './api'
 import './App.css'
 
 const STORAGE_KEY = 'coursemate_cards'
+const CHAT_KEY = 'coursemate_chat'
+const MAX_SAVED_MESSAGES = 100
 const msgId = () => Math.random().toString(36).slice(2)
 
 function loadCards() {
@@ -16,10 +18,18 @@ function loadCards() {
   }
 }
 
+function loadMessages() {
+  try {
+    return JSON.parse(localStorage.getItem(CHAT_KEY)) || []
+  } catch {
+    return []
+  }
+}
+
 export default function App() {
   const [files, setFiles] = useState([])
   const [cards, setCards] = useState(loadCards)        // {id, question, title, content, source, status}
-  const [messages, setMessages] = useState([])
+  const [messages, setMessages] = useState(loadMessages)  // {id, role, text, kind}
   const [loading, setLoading] = useState(false)
   const [focusId, setFocusId] = useState(null)
   const [tab, setTab] = useState('deck')               // mobile only: files | deck | chat
@@ -38,6 +48,14 @@ export default function App() {
   useEffect(() => {
     try { localStorage.setItem(STORAGE_KEY, JSON.stringify(cards)) } catch { /* storage unavailable */ }
   }, [cards])
+
+
+  // Save the chat too, so a refresh keeps the conversation.
+  useEffect(() => {
+    try {
+      localStorage.setItem(CHAT_KEY, JSON.stringify(messages.slice(-MAX_SAVED_MESSAGES)))
+    } catch { /* storage unavailable */ }
+  }, [messages])
 
   useEffect(() => {
     getFiles().then((d) => setFiles(d.files)).catch((e) => say('bot', e.message, 'error'))
@@ -121,7 +139,7 @@ export default function App() {
       <main className={`layout show-${tab}`}>
         <FilesPanel files={files} onUpload={handleUpload} onDelete={handleDelete} />
         <FlashcardDeck cards={cards} focusId={focusId} onToggleDone={toggleDone} onClear={() => setCards([])} />
-        <ChatPanel messages={messages} loading={loading} onAsk={handleAsk} />
+        <ChatPanel messages={messages} loading={loading} onAsk={handleAsk} onClear={() => setMessages([])} />
       </main>
       <div className="toasts" aria-live="polite">
         {toasts.map((t) => (
