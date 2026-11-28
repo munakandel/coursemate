@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { getModels, selectModel } from '../api'
+import { getModels, selectModel } from '../lib/api'
 
 const SPEED = { fast: 'Fast', medium: 'Medium', slow: 'Slow', 'very slow': 'Very slow', unknown: '?' }
 
