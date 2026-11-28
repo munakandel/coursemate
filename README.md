@@ -8,24 +8,32 @@ The application stack is free and open source and runs locally. The only outside
 
 ```
 coursemate/
-├── backend/                    Python API (FastAPI)
-│   ├── config.py               all settings (model, chunk size, threshold...)
-│   ├── ingest.py               PDF/PPTX -> text -> clean -> chunks
-│   ├── webpage.py              pasted URL -> readable text split at headings
-│   ├── retriever.py            embeddings + ChromaDB + hybrid (BM25 + vector) search
-│   ├── generator.py            local LLM (Ollama) -> flashcards (JSON)
-│   ├── database.py             SQLite storage and schema migrations
-│   ├── main.py                 API: /upload /webpages /files /ask /conversations
-│   ├── reindex.py              rebuilds the search index from stored files
-│   ├── mcp_server.py           optional MCP tools
+├── backend/
+│   ├── coursemate/             the backend package
+│   │   ├── main.py             FastAPI app: routers, error handling, startup
+│   │   ├── config.py           all settings (models, chunking, thresholds...)
+│   │   ├── errors.py           UserError: messages meant for the student
+│   │   ├── api/                HTTP routes only: chat, library, cards, llm (models)
+│   │   ├── services/           sources (add files/webpages/Drive), pipeline (the ask
+│   │   │                       flow), reindex (rebuild the search index)
+│   │   ├── rag/                ingest (PDF/PPTX -> chunks), webpage, retriever (hybrid
+│   │   │                       search), understand (what is being asked)
+│   │   ├── llm/                generator (prompts + Ollama), cards (checking cards),
+│   │   │                       catalog (which models exist / are installed)
+│   │   ├── storage/            database (SQLite + migrations)
+│   │   └── integrations/       google_drive, mcp_server
+│   ├── main.py                 keeps `uvicorn main:app` working
 │   ├── check_setup.py          verifies your installation
 │   ├── tests/                  pytest suite
 │   ├── requirements.txt        core packages
-│   ├── models.py               which Ollama model writes the cards (catalog + picker)
 │   ├── requirements-optional.txt   MCP server
 │   └── requirements-dev.txt    pytest
 ├── frontend/                   React + Vite + Swiper
-│   └── src/                    app code
+│   └── src/
+│       ├── App.jsx             layout: wires the hooks to the panels
+│       ├── hooks/              useChats, useLibrary, useDeck (all app state)
+│       ├── components/         FilesPanel, FlashcardDeck, ChatPanel, ModelPicker
+│       └── lib/                api.js (backend calls), googlePicker.js
 ├── eval/
 │   ├── test_questions.csv      original course question set
 │   ├── demo_questions.csv      22 in-content + 12 off-topic questions for demo_files/
@@ -46,6 +54,7 @@ venv\Scripts\activate                   # Mac: source venv/bin/activate
 uvicorn main:app --reload               # or python -m uvicorn main:app --reload
 
 ```
+(`uvicorn coursemate.main:app --reload` is the same app; `main:app` is kept for convenience.)
 
 Terminal 2 - frontend:
 ```bash
@@ -81,11 +90,11 @@ See the CourseMate Build Guide (Word) for full step-by-step instructions.
 
 Follow-up questions are rewritten into standalone questions ("Is it optimal?" becomes "Is A* search optimal?") before searching.
 
-After changing chunking or cleaning in `ingest.py`, rebuild the index from the stored files:
+After changing chunking or cleaning in `coursemate/rag/ingest.py`, rebuild the index from the stored files:
 
 ```bash
 cd backend
-python reindex.py
+python -m coursemate.services.reindex
 ```
 
 ### Embedding model
@@ -156,7 +165,7 @@ To let anyone (not just test users) use it, publish the consent screen. `drive.f
 
 ## Optional MCP server
 
-`backend/mcp_server.py` exposes these tools over local stdio:
+`backend/coursemate/integrations/mcp_server.py` exposes these tools over local stdio:
 - conversation-scoped course search
 - adding a webpage as a source
 
@@ -164,7 +173,7 @@ After `pip install -r requirements-optional.txt`, an MCP host can launch it with
 
 ```text
 command: <project>/backend/venv/Scripts/python.exe
-args: [<project>/backend/mcp_server.py]
+args: [-m, coursemate.integrations.mcp_server]
 working directory: <project>/backend
 ```
 

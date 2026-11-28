@@ -1,6 +1,6 @@
 import pytest
 
-import webpage
+from coursemate.rag import webpage
 
 PAGE = """<!doctype html><html><head><title> A* search algorithm - Wiki </title>
 <style>body { color: red }</style><script>var tracking = 1;</script></head>

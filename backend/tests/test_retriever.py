@@ -1,6 +1,6 @@
 from collections import Counter
 
-import retriever
+from coursemate.rag import retriever
 
 
 def hit(text, similarity, source="x"):

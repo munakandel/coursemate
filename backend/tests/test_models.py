@@ -3,9 +3,11 @@ from types import SimpleNamespace
 import ollama
 import pytest
 
-import config
-import database as db
-import models
+from coursemate.errors import UserError
+
+from coursemate import config
+from coursemate.storage import database as db
+from coursemate.llm import catalog
 
 
 def fake_model(name, digest, params="3.2B", family="llama", size=2_000_000_000):
@@ -29,9 +31,9 @@ def machine(monkeypatch, client):
             raise ollama.ResponseError("model 'gemma2:2b' not found")
         return {}
     monkeypatch.setattr(ollama, "show", show)
-    db.delete_setting(models.SETTING)
+    db.delete_setting(catalog.SETTING)
     yield
-    db.delete_setting(models.SETTING)
+    db.delete_setting(catalog.SETTING)
 
 
 def by_name(result):
@@ -39,7 +41,7 @@ def by_name(result):
 
 
 def test_installed_models_are_marked_and_missing_ones_say_how_to_get_them(machine):
-    result = models.list_models()
+    result = catalog.list_models()
     found = by_name(result)
     assert result["ollama_running"]
     assert found["llama3.2:3b"]["installed"] and found["llama3.2:3b"]["pull"] is None
@@ -54,16 +56,16 @@ def test_installed_models_are_marked_and_missing_ones_say_how_to_get_them(machin
 
 
 def test_current_model_falls_back_sensibly(machine, monkeypatch):
-    assert models.current() == config.LLM_MODEL == "llama3.2:3b"
-    models.select("llama3.1")                                       # an alias is fine
-    assert models.current() == "llama3.1"
-    db.set_setting(models.SETTING, "qwen2.5:7b")                   # saved, but since uninstalled
-    assert models.current() == "llama3.2:3b"
+    assert catalog.current() == config.LLM_MODEL == "llama3.2:3b"
+    catalog.select("llama3.1")                                       # an alias is fine
+    assert catalog.current() == "llama3.1"
+    db.set_setting(catalog.SETTING, "qwen2.5:7b")                   # saved, but since uninstalled
+    assert catalog.current() == "llama3.2:3b"
 
 
 def test_selecting_a_missing_model_is_refused(machine):
-    with pytest.raises(ValueError, match="ollama pull qwen2.5:7b"):
-        models.select("qwen2.5:7b")
+    with pytest.raises(UserError, match="ollama pull qwen2.5:7b"):
+        catalog.select("qwen2.5:7b")
 
 
 def test_model_api(machine, client):
@@ -77,15 +79,15 @@ def test_ollama_not_running(monkeypatch, client):
     def down():
         raise ConnectionError("refused")
     monkeypatch.setattr(ollama, "list", down)
-    result = models.list_models()
+    result = catalog.list_models()
     assert result["ollama_running"] is False
     assert all(not m["installed"] for m in result["models"])
-    with pytest.raises(ValueError, match="not running"):
-        models.select("llama3.2:3b")
+    with pytest.raises(UserError, match="not running"):
+        catalog.select("llama3.2:3b")
 
 
 def test_ask_uses_the_selected_model(machine, client, conversation, lecture, monkeypatch):
-    import generator
+    from coursemate.llm import generator
     used = []
 
     def fake_chat(prompt, model=None, **options):
@@ -93,7 +95,7 @@ def test_ask_uses_the_selected_model(machine, client, conversation, lecture, mon
         return '{"answerable": true, "cards": [{"front": "What does A* use?", ' \
                '"back": "Path cost plus a heuristic estimate.", "source": 1}]}'
     monkeypatch.setattr(generator, "_chat", fake_chat)
-    models.select("mistral:7b")
+    catalog.select("mistral:7b")
     data = client.post("/ask", json={"question": "What does A* search use?",
                                      "conversation_id": conversation}).json()
     assert data["model"] == "mistral:7b" and set(used) == {"mistral:7b"}

@@ -1,5 +1,5 @@
-import config
-import ingest
+from coursemate import config
+from coursemate.rag import ingest
 
 
 def test_split_words_keeps_short_text_whole():

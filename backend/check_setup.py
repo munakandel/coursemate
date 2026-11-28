@@ -6,7 +6,7 @@ Every line should say OK. If something says FAIL, read the hint printed next to 
 """
 import sys
 
-from config import LLM_MODEL as MODEL   # one place to change the model: config.py
+from coursemate.config import LLM_MODEL as MODEL   # one place to change the model: config.py
 results = []
 
 
@@ -55,7 +55,7 @@ def pptx_ok():
 
 def embeddings_ok():
     from sentence_transformers import SentenceTransformer
-    from config import EMBED_MODEL
+    from coursemate.config import EMBED_MODEL
     m = SentenceTransformer(EMBED_MODEL)  # downloads ~130 MB the first time (free)
     vec = m.encode("What is a heuristic?")
     return f"embedding size {len(vec)}"

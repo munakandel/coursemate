@@ -1,7 +1,7 @@
 import pytest
 
-import config
-from understand import parse
+from coursemate import config
+from coursemate.rag.understand import parse
 
 
 @pytest.mark.parametrize("text, kind, topic, count", [

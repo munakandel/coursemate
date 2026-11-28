@@ -5,7 +5,8 @@ import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
 
-import config
+from coursemate import config
+from coursemate.errors import NotFound
 
 
 def now():
@@ -186,6 +187,13 @@ def list_conversations():
             ORDER BY c.updated_at DESC
         """).fetchall()
     return [dict(r) for r in rows]
+
+
+def require_conversation(conversation_id):
+    conversation = get_conversation(conversation_id)
+    if not conversation:
+        raise NotFound("Conversation not found")
+    return conversation
 
 
 def get_conversation(conversation_id):
