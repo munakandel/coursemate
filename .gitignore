@@ -23,3 +23,7 @@ eval/results.csv
 *.local
 eval/.benchmark_data/
 eval/results/
+/report/
+/reports/
+/coursemate.zip
+/AGENT.md

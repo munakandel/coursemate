@@ -48,7 +48,7 @@ def test_ask_cites_the_retrieved_page(client, conversation, lecture, monkeypatch
         assert "[1] (from Search.pdf, page" in prompt
         return '{"answerable": true, "cards": [{"front": "What does A* use?", ' \
                '"back": "Both path cost and heuristic values.", "source": 1}]}'
-    monkeypatch.setattr(generator, "_chat", fake_chat)
+    monkeypatch.setattr(generator, "_chat", skip_check(fake_chat))
     data = client.post("/ask", json={"question": "What does A* search use?",
                                      "conversation_id": conversation}).json()
     assert data["answerable"]
@@ -63,6 +63,18 @@ def test_ask_refuses_off_topic_questions_without_calling_the_model(client, conve
                                      "conversation_id": conversation}).json()
     assert data["answerable"] is False and data["kind"] == "refusal"
     assert "sourdough" in data["message"] and "Search.pdf" in data["message"]
+
+
+def skip_check(fake):
+    """Wrap a fake model so the support check keeps every card: these tests are about
+    the prompts and the cards, and count or order the calls they see."""
+    from coursemate.llm import generator
+
+    def chat(prompt, **options):
+        if options.get("format") is generator.CHECK_SCHEMA:
+            return "{}"                      # unusable verdict: everything is kept
+        return fake(prompt, **options)
+    return chat
 
 
 def cards_json(*fronts, source=1):
@@ -86,7 +98,7 @@ def test_requested_count_is_met_by_topping_up(client, conversation, lecture, mon
     def fake_chat(prompt, **options):
         prompts.append(prompt)
         return next(replies)
-    monkeypatch.setattr(generator, "_chat", fake_chat)
+    monkeypatch.setattr(generator, "_chat", skip_check(fake_chat))
     data = client.post("/ask", json={"question": "can you please generate 4 slides about A* search?",
                                      "conversation_id": conversation}).json()
     assert data["request"] == "topic_set" and data["label"] == "A* search"
@@ -105,7 +117,7 @@ def test_new_topic_does_not_carry_earlier_questions(client, conversation, lectur
     def fake_chat(prompt, **options):
         prompts.append(prompt)
         return cards_json("What does A* use?", "What is f(p)?")
-    monkeypatch.setattr(generator, "_chat", fake_chat)
+    monkeypatch.setattr(generator, "_chat", skip_check(fake_chat))
     for q in ["What is the history of search?", "make 2 flashcards about admissibility"]:
         client.post("/ask", json={"question": q, "conversation_id": conversation})
     assert "Earlier questions" not in prompts[-1]
@@ -120,7 +132,7 @@ def test_more_continues_the_previous_topic(client, conversation, lecture, monkey
         prompts.append(prompt)
         # The model repeats itself first; only the new card should survive.
         return cards_json("When is A* admissible?", f"Variant {len(prompts)} of the admissibility rule?")
-    monkeypatch.setattr(generator, "_chat", fake_chat)
+    monkeypatch.setattr(generator, "_chat", skip_check(fake_chat))
     first = client.post("/ask", json={"question": "make 1 flashcard about admissibility",
                                       "conversation_id": conversation}).json()
     data = client.post("/ask", json={"question": "give me 1 more",
@@ -386,3 +398,85 @@ def test_files_attach_and_detach_one_at_a_time(client, conversation, lecture):
     assert client.put(url).json()["attached_file_ids"] == [fid]   # so is attaching twice
     assert client.put(f"/conversations/{conversation}/files/nope").status_code == 404
     assert client.put(f"/conversations/missing/files/{fid}").status_code == 404
+
+
+def fake_model(cards, explanation):
+    """The explanation call is plain text; the cards call asks for JSON (format=...)."""
+    def chat(prompt, model=None, **options):
+        return cards if options.get("format") else explanation
+    return chat
+
+
+def test_a_question_is_answered_with_an_explanation_and_numbered_sources(client, conversation,
+                                                                       lecture, monkeypatch):
+    from coursemate.llm import generator
+    monkeypatch.setattr(generator, "_chat", fake_model(
+        cards_json("What does A* use to rank paths?"),
+        "A* ranks a path by its cost so far plus an estimate of the cost to go [2]. "
+        "That estimate is the heuristic [2, 99]."))
+    data = client.post("/ask", json={"question": "How does A* rank paths?",
+                                     "conversation_id": conversation}).json()
+    assert data["kind"] == "success" and len(data["cards"]) == 1
+    # Block [2] becomes source [1]; the block that doesn't exist (99) disappears.
+    assert data["message"].startswith("A* ranks a path by its cost so far plus an estimate "
+                                      "of the cost to go [1]. That estimate is the heuristic [1].")
+    assert "\n[1] Search.pdf, page " in data["message"]
+    assert data["message"].rstrip().endswith("Created 1 flashcard.")
+
+
+def test_the_explanation_step_can_refuse(client, conversation, lecture, monkeypatch):
+    from coursemate.llm import generator
+    calls = []
+
+    def chat(prompt, model=None, **options):
+        calls.append(options.get("format"))
+        return "NOT_IN_CONTEXT"
+    monkeypatch.setattr(generator, "_chat", chat)
+    data = client.post("/ask", json={"question": "How does A* rank paths?",
+                                     "conversation_id": conversation}).json()
+    assert data["kind"] == "refusal"
+    assert calls == [None]                       # no cards call after the refusal
+
+
+def test_cards_the_check_rejects_are_not_saved(client, conversation, lecture, monkeypatch):
+    from coursemate.llm import generator
+
+    def chat(prompt, model=None, **options):
+        if options.get("format") is generator.CHECK_SCHEMA:
+            return '{"verdicts": [{"item": 1, "supported": false}, {"item": 2, "supported": true}, ' \
+                   '{"item": 3, "supported": true}]}'
+        if options.get("format"):
+            return cards_json("What does A* use to rank paths?", "What estimates the cost to go?")
+        return "A* adds an estimate of the cost to go [1]."
+    monkeypatch.setattr(generator, "_chat", chat)
+    data = client.post("/ask", json={"question": "How does A* rank paths?",
+                                     "conversation_id": conversation}).json()
+    assert [c["front"] for c in data["cards"]] == ["What estimates the cost to go?"]
+    assert data["message"].startswith("A* adds an estimate of the cost to go [1].")
+
+
+def test_when_no_card_survives_the_check_the_question_is_refused(client, conversation, lecture,
+                                                                 monkeypatch):
+    from coursemate.llm import generator
+
+    def chat(prompt, model=None, **options):
+        if options.get("format") is generator.CHECK_SCHEMA:
+            return '{"verdicts": [{"item": 1, "supported": false}, {"item": 2, "supported": false}]}'
+        if options.get("format"):
+            return cards_json("What does A* use to rank paths?")
+        return "A* ranks by f [1]."
+    monkeypatch.setattr(generator, "_chat", chat)
+    data = client.post("/ask", json={"question": "How does A* rank paths?",
+                                     "conversation_id": conversation}).json()
+    assert data["kind"] == "refusal"
+    assert client.get(f"/conversations/{conversation}").json()["cards"] == []
+
+
+def test_an_explanation_citing_nothing_is_not_shown(client, conversation, lecture, monkeypatch):
+    from coursemate.llm import generator
+    monkeypatch.setattr(generator, "_chat", skip_check(fake_model(
+        cards_json("What does A* use to rank paths?"), "A* is great and widely used.")))
+    data = client.post("/ask", json={"question": "How does A* rank paths?",
+                                     "conversation_id": conversation}).json()
+    assert data["kind"] == "success" and "widely used" not in data["message"]
+    assert data["message"].startswith("Created 1 flashcard. Sources: Search.pdf, page ")

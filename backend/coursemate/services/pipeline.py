@@ -63,10 +63,8 @@ def ask(conversation, question):
     existing = [{"front": c["front"], "back": c["back"]}
                 for c in db.list_cards(conversation_id, include_removed=True)]
     try:
-        result = generator.generate_cards(
-            search_query if request.kind == "question" else question, hits,
-            history=history if follow_up else None, mode=request.kind, count=request.count,
-            avoid=existing, topic=search_query if request.kind == "topic_set" else "", model=model)
+        result = write(request, question, search_query, hits, model,
+                       history=history if follow_up else None, avoid=existing)
     except generator.GenerationError as exc:
         print("Generation failed:", exc)
         message = (f"The local model ({model}) is not responding. Start Ollama "
@@ -79,11 +77,42 @@ def ask(conversation, question):
     # 5. Save as one set, named after the topic, the question, or "All attached files".
     label = {"topic_set": search_query, "file_set": "All attached files"}.get(request.kind, question)
     text = success_message(request, label, result["cards"])
+    body, sources = generator.render_citations(result.get("explanation") or "", hits)
+    if sources:            # questions: the explanation, traced to its pages, is the chat reply
+        listed = "\n".join(f"[{i}] {source}" for i, source in enumerate(sources, start=1))
+        text = (f"{body}\n\n{listed}\n\n"
+                + success_message(request, label, result["cards"], with_sources=False))
     _, cards = db.add_reply_with_cards(conversation_id, text, result["cards"], label=label)
     return {"answerable": True, "kind": "success", "question": question,
             "search_query": search_query, "request": request.kind, "requested": request.count,
             "label": label, "cards": cards, "message": text, "conversation_id": conversation_id,
             "model": model}
+
+
+def write(request, question, search_query, hits, model, history=None, avoid=()):
+    """Cards from the evidence. A question first gets a short explanation, and its cards
+    are written with it. Returns generate_cards()'s result, plus "explanation" (blocks
+    cited as [n]) for questions, or {"answerable": False}."""
+    explanation = None
+    if request.kind == "question" and config.EXPLAIN_FIRST:
+        explanation = generator.explain(search_query, hits, model=model)
+        if explanation is None:                      # the model says the evidence doesn't cover it
+            return {"answerable": False}
+    result = generator.generate_cards(
+        search_query if request.kind == "question" else question, hits, history=history,
+        mode=request.kind, count=request.count, avoid=avoid,
+        topic=search_query if request.kind == "topic_set" else "", model=model,
+        explanation=explanation or "")
+    if not result["answerable"]:
+        return result
+    if config.CHECK_SUPPORT:                 # drop cards their cited pages don't support
+        result["cards"], explanation = generator.check_support(
+            result["cards"], hits, explanation=explanation, model=model)
+        if not result["cards"]:
+            return {"answerable": False}
+    if explanation:
+        result["explanation"] = explanation
+    return result
 
 
 def retrieve(request, search_query, file_ids):
@@ -106,6 +135,9 @@ def retrieve(request, search_query, file_ids):
     hits = [h for h in pool if not h["low_value"]]
     if request.kind == "topic_set":
         hits = retriever.focus(hits, search_query, want=k)[:k]   # drop pages that only say "AI"
+    elif config.WHOLE_FILE_CONTEXT:
+        # Relevance was judged on the best chunks; the model reads the lectures around them.
+        hits = retriever.expand_to_files(hits)
     return hits
 
 
@@ -161,7 +193,7 @@ def not_found_message(search_query, file_names):
             f"{', '.join(file_names)}. Try other words, or add a source that covers it.")
 
 
-def success_message(request, label, cards):
+def success_message(request, label, cards, with_sources=True):
     made = len(cards)
     text = f"Created {made} flashcard{'s' if made != 1 else ''}"
     if request.kind == "topic_set":
@@ -172,4 +204,6 @@ def success_message(request, label, cards):
         text += f" (you asked for {request.count}; the sources only supported {made} distinct ones)"
     if request.clamped_from:
         text += f" (I make at most {config.MAX_REQUESTED_CARDS} at a time)"
+    if not with_sources:                    # the explanation above already lists them
+        return text + "."
     return text + ". Sources: " + "; ".join(sorted({source for card in cards for source in card["sources"]}))

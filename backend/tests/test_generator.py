@@ -187,3 +187,44 @@ def test_prompt_asks_for_every_cited_block():
     prompt = generator.build_prompt("How does A* relate to BFS?", HITS)
     assert '"sources": [1]' in prompt and "[1, 3]" in prompt
     assert generator.CARD_SCHEMA["properties"]["cards"]["items"]["required"] == ["front", "back", "sources"]
+
+
+def test_render_citations_renumbers_in_order_of_first_use():
+    text, sources = generator.render_citations(
+        "Lowest-cost-first ranks by cost [3]. A* adds h [1, 3]. Unknown block [7].", HITS)
+    assert text == "Lowest-cost-first ranks by cost [1]. A* adds h [1, 2]. Unknown block."
+    assert sources == ["Notes.pptx, slide 3", "Lecture.pdf, page 1"]
+
+
+def test_cards_prompt_carries_the_explanation_only_when_given():
+    with_it = generator.build_prompt("Why?", HITS, explanation="Because [1].")
+    assert "An explanation of the answer" in with_it and "Because [1]." in with_it
+    assert "An explanation of the answer" not in generator.build_prompt("Why?", HITS)
+
+
+def checked_card(front, *sources):
+    return {"front": front, "back": f"{front} answered.", "source": "; ".join(sources),
+            "sources": list(sources), "source_url": None}
+
+
+def test_support_check_drops_unsupported_cards_and_explanation(monkeypatch):
+    seen = []
+
+    def judge(prompt, **options):
+        seen.append(prompt)
+        return '{"verdicts": [{"item": 1, "supported": true}, {"item": 2, "supported": false}, ' \
+               '{"item": 3, "supported": false}]}'
+    monkeypatch.setattr(generator, "_chat", judge)
+    good = checked_card("Good?", "Lecture.pdf, page 1")
+    bad = checked_card("Bad?", "Notes.pptx, slide 3")
+    kept, explanation = generator.check_support([good, bad], HITS, explanation="It says so [2].", model="m")
+    assert kept == [good] and explanation is None
+    # Each item is shown with the text of the blocks it cites (explanation: block 2 = "b").
+    assert "Item 2\nFlashcard. Question: Bad?" in seen[0] and "(Notes.pptx, slide 3) c" in seen[0]
+    assert "Item 3\nExplanation: It says so ." in seen[0] and "(Lecture.pdf, page 12) b" in seen[0]
+
+
+def test_a_failed_support_check_keeps_everything(monkeypatch):
+    monkeypatch.setattr(generator, "_chat", lambda *a, **k: "not json")
+    cards_in = [checked_card("Q?", "Lecture.pdf, page 1")]
+    assert generator.check_support(cards_in, HITS, explanation="E [1].") == (cards_in, "E [1].")

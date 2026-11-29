@@ -67,3 +67,34 @@ def test_focus_drops_pages_that_only_share_the_generic_word():
     assert [h["source"] for h in retriever.focus(hits, "AI security")] == ["p1"]
     # Asked for more evidence: add pages with the most specific word ("security"), not "AI".
     assert [h["source"] for h in retriever.focus(hits, "AI security", want=2)] == ["p1", "p11"]
+
+
+def slide(file_id, num, words=10):
+    return {"id": f"{file_id}_{num}", "file_id": file_id, "num": num, "source": f"{file_id} p{num}",
+            "text": " ".join(["w"] * words), "low_value": False, "similarity": None}
+
+
+def test_whole_files_are_sent_in_slide_order(monkeypatch):
+    lectures = {"a": [slide("a", n) for n in (1, 2, 3)], "b": [slide("b", n) for n in (1, 2)]}
+    monkeypatch.setattr(retriever, "file_slides", lambda file_id: lectures[file_id])
+    hits = [slide("b", 2), slide("a", 3)]                        # b's slide ranked best
+    got = retriever.expand_to_files(hits, max_files=3, word_budget=100)
+    assert [s["source"] for s in got] == ["b p1", "b p2", "a p1", "a p2", "a p3"]
+
+
+def test_a_file_too_long_sends_its_matched_slides_and_their_neighbours(monkeypatch):
+    lectures = {"long": [slide("long", n) for n in range(1, 21)]}  # 200 words
+    monkeypatch.setattr(retriever, "file_slides", lambda file_id: lectures[file_id])
+    got = retriever.expand_to_files([slide("long", 10)], word_budget=100, neighbours=1)
+    assert [s["num"] for s in got] == [9, 10, 11]
+
+
+def test_the_budget_holds_and_other_files_fill_what_is_left(monkeypatch):
+    lectures = {"a": [slide("a", n, words=30) for n in (1, 2)], "b": [slide("b", 1, words=30)]}
+    monkeypatch.setattr(retriever, "file_slides", lambda file_id: lectures[file_id])
+    hits = [slide("a", 1), slide("b", 1), slide("c", 7, words=5)]
+    got = retriever.expand_to_files(hits, max_files=2, word_budget=70)
+    # a (60 words) fits; b (30 more) would not, so its matched slide alone can't be added
+    # either; c is past max_files and fills the remaining room as a plain hit.
+    assert [s["source"] for s in got] == ["a p1", "a p2", "c p7"]
+    assert sum(len(s["text"].split()) for s in got) <= 70

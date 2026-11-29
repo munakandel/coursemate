@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 const STATUS_LABEL = {
   indexing: 'Indexing…', ready: 'Ready', error: 'Error', uploading: 'Uploading…', fetching: 'Fetching…',
 }
+const countLabel = (count, noun) => `${count ?? 0} ${noun}${count === 1 ? '' : 's'}`
 
 // Badge text: WEB for pasted pages (a linked PDF still says PDF), else the extension.
 const fileKind = (file) => {
@@ -46,7 +47,7 @@ export default function FilesPanel({
               onClick={() => onSelectConversation(conversation.id)}
             >
               <span>{conversation.title}</span>
-              <small>{conversation.message_count || 0} messages · {conversation.card_count || 0} cards</small>
+              <small>{countLabel(conversation.message_count, 'message')} · {countLabel(conversation.card_count, 'card')}</small>
             </button>
             <button
               className="conversation-delete"

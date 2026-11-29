@@ -58,7 +58,7 @@ export default function FlashcardDeck({
         <label className="set-picker">
           <span>Set</span>
           <select value={setOf[activeSet] ? activeSet : 'all'} onChange={(e) => onSelectSet(e.target.value)}>
-            <option value="all">All sets ({cards.length} cards)</option>
+            <option value="all">All sets ({cards.length} {cards.length === 1 ? 'card' : 'cards'})</option>
             {sets.map((s) => (
               <option key={s.id} value={s.id}>Set {s.number} · {s.label} ({s.count})</option>
             ))}

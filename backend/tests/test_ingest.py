@@ -84,3 +84,10 @@ def test_long_pages_are_split_to_fit_the_embedding_window():
     chunks = ingest.chunks_from_items(items, "Book.pdf")
     assert len(chunks) > 1
     assert all(len(c["text"].split()) <= config.CHUNK_WORDS for c in chunks)
+
+
+def test_asks_only_counts_questions_wrapped_over_two_lines():
+    # PDF text wraps long questions; each still counts as one question.
+    slide = ("Complexity of Depth-first Search\nDoes depth-first search guarantee to find the path with fewest\n"
+             "arcs?\nWhat happens on infinite graphs or on graphs with cycles if there is a\nsolution?")
+    assert ingest.asks_only(slide)

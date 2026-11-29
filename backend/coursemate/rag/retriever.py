@@ -13,6 +13,7 @@ import chromadb
 from sentence_transformers import SentenceTransformer
 
 from coursemate import config
+from coursemate.rag import ingest
 
 _model = None
 _collection = None
@@ -107,9 +108,11 @@ def delete_file_chunks(file_id):
 
 def _hit(chunk_id, doc, meta, similarity):
     return {"id": chunk_id, "text": doc, "source": meta["source"],
-            "source_url": meta.get("source_url"), "file_id": meta["file_id"],
-            # Older indexes called the flag "asks_only"; reindex upgrades them.
-            "low_value": bool(meta.get("low_value", meta.get("asks_only", False))),
+            "source_url": meta.get("source_url"), "file_id": meta["file_id"], "num": meta.get("num"),
+            # Older indexes called the flag "asks_only". Re-checking the text applies
+            # detector fixes to chunks indexed before them, without a reindex.
+            "low_value": bool(meta.get("low_value", meta.get("asks_only", False)))
+                         or ingest.low_value(doc),
             "similarity": similarity}
 
 
@@ -299,6 +302,55 @@ def best_similarity(hits):
 def is_relevant(hits):
     """Layer 1 of the 'not in content' check: is the closest chunk close enough?"""
     return best_similarity(hits) >= config.RELEVANCE_THRESHOLD
+
+
+def file_slides(file_id):
+    """A file's chunks in reading order, with slide build steps merged into their fullest
+    version and exercise slides and contents pages left out."""
+    res = get_collection().get(where={"file_id": file_id}, include=["documents", "metadatas"])
+    rows = sorted(zip(res["ids"], res["documents"], res["metadatas"]),
+                  key=lambda row: (row[2].get("num", 0), int(row[0].rsplit("_", 1)[1])))
+    chunks = [_hit(chunk_id, doc, meta, None) for chunk_id, doc, meta in rows]
+    return [c for c in diversify(chunks, k=len(chunks)) if not c["low_value"]]
+
+
+def expand_to_files(hits, max_files=config.CONTEXT_MAX_FILES,
+                    word_budget=config.CONTEXT_WORD_BUDGET, neighbours=config.CONTEXT_NEIGHBOURS):
+    """Whole lectures instead of snippets: the files behind the best hits, in slide order.
+
+    Five isolated chunks show the model lines without their surroundings; the lecture
+    around them shows what a term means, the example, and what the next slide adds.
+    Files are taken in the order of their best hit and added whole while they fit in
+    `word_budget`. A file too long for what is left contributes its matched slides and
+    `neighbours` slides either side. Hits from other files fill any room left.
+    """
+    files = list(dict.fromkeys(h["file_id"] for h in hits))[:max_files]
+    evidence, used = [], 0
+
+    def add(items):
+        nonlocal used
+        for item in items:
+            words = len(item["text"].split())
+            if used + words > word_budget:
+                continue
+            evidence.append(item)
+            used += words
+
+    for file_id in files:
+        slides = file_slides(file_id)
+        if not slides:
+            continue
+        if used + sum(len(s["text"].split()) for s in slides) <= word_budget:
+            add(slides)
+            continue
+        near = set()
+        for hit in hits:
+            if hit["file_id"] == file_id and hit.get("num") is not None:
+                i = min(range(len(slides)), key=lambda j: abs((slides[j]["num"] or 0) - hit["num"]))
+                near.update(range(max(0, i - neighbours), min(len(slides), i + neighbours + 1)))
+        add(slides[i] for i in sorted(near))
+    add(h for h in hits if h["file_id"] not in files)
+    return evidence or hits
 
 
 def representative_chunks(file_ids, per_file=config.BROAD_CHUNKS_PER_FILE,

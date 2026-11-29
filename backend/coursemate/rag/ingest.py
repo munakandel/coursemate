@@ -179,7 +179,10 @@ def asks_only(text, min_share=0.6):
     for relevance checks but not used as answer evidence.
     """
     lines = [line.strip() for line in text.splitlines() if line.strip()][1:]   # skip title
-    return len(lines) >= 2 and sum(line.endswith("?") for line in lines) / len(lines) >= min_share
+    # Count sentences, not lines: a question wrapped over two lines ("...the path with
+    # fewest" / "arcs?") would otherwise count as one question and one statement.
+    sentences = [s for s in re.split(r"(?<=[.?!])\s+", " ".join(lines)) if s.strip()]
+    return len(sentences) >= 2 and sum(s.endswith("?") for s in sentences) / len(sentences) >= min_share
 
 
 # ---------------------------------------------------------------- chunking

@@ -74,6 +74,13 @@ TOPIC_MARGIN = _EMBED["topic_margin"]      # topic sets: keep chunks within this
 RELEVANCE_THRESHOLD = _EMBED["threshold"]  # best cosine similarity must reach this, else refuse
 BROAD_CHUNKS_PER_FILE = 4    # balanced coverage for "generate flashcards" requests
 BROAD_MAX_CHUNKS = 12
+# Questions are answered from whole lectures, not just the matching chunks: the files
+# behind the best hits, in slide order (retriever.expand_to_files). eval/benchmark.py
+# measures the difference.
+WHOLE_FILE_CONTEXT = True
+CONTEXT_MAX_FILES = 3        # files whose text is sent, in order of their best hit
+CONTEXT_WORD_BUDGET = 3000   # ~4.5k tokens: fits LLM_NUM_CTX with the prompt and the answer
+CONTEXT_NEIGHBOURS = 2       # a file too long to send whole: matched slides +- this many
 
 # --- LLM (free, local via Ollama) ---
 LLM_MODEL = "qwen2.5:7b"
@@ -84,6 +91,13 @@ MIN_CARDS, MAX_CARDS = 2, 5  # when the student doesn't say how many
 MAX_REQUESTED_CARDS = 10     # "make 50 flashcards" is capped (a 3B model on CPU is slow)
 TOP_UP_ROUNDS = 2            # extra calls when the model returns fewer cards than asked
 MAX_CARD_WORDS = 60
+# Questions get a short explanation first (shown in the chat), and the cards are written
+# with it: generator.explain(). One extra model call per question.
+EXPLAIN_FIRST = True
+EXPLANATION_WORDS = 150
+# One more model call checks each card (and the explanation) against the text of the
+# pages it cites, and drops what they don't support: generator.check_support().
+CHECK_SUPPORT = True
 
 # --- Webpages pasted as sources ---
 WEBPAGE_TIMEOUT = 15             # seconds
