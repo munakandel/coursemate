@@ -86,6 +86,19 @@ def is_repeat(text, others, threshold=0.75):
     return False
 
 
+
+_FILE_PAGE = re.compile(r"\.(pdf|pptx), (page|slide) (\d+)$", re.I)
+
+
+def file_link(hit):
+    """Link to the stored PDF/PPTX a card came from; PDFs jump to the cited page.
+    Relative to the API (the frontend adds its address); None for other sources."""
+    match = _FILE_PAGE.search(hit.get("source", ""))
+    if not match or not hit.get("file_id"):
+        return None
+    page = f"#page={match.group(3)}" if match.group(1).lower() == "pdf" else ""
+    return f"/files/{hit['file_id']}/content{page}"
+
 def validate(data, hits, require_file_coverage=False, limit=None, avoid=()):
     """Keep only well-formed, new cards whose citation points at a retrieved block."""
     limit = limit or config.MAX_CARDS
@@ -123,7 +136,8 @@ def validate(data, hits, require_file_coverage=False, limit=None, avoid=()):
         cards.append({"front": front, "back": trim_answer(c["back"]),
                       "source": SOURCE_SEPARATOR.join(h["source"] for h in cited),
                       "sources": [h["source"] for h in cited],
-                      "source_url": next((h["source_url"] for h in cited if h.get("source_url")), None),
+                      "source_url": next((h["source_url"] for h in cited if h.get("source_url")),
+                                         next(filter(None, map(file_link, cited)), None)),
                       "file_ids": {h.get("file_id") for h in cited}})
     if not cards:
         return None

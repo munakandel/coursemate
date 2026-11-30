@@ -400,6 +400,85 @@ def test_files_attach_and_detach_one_at_a_time(client, conversation, lecture):
     assert client.put(f"/conversations/missing/files/{fid}").status_code == 404
 
 
+# ---------------------------------------------------------------- duplicate uploads and file links
+def _upload(client, conversation, name, data):
+    return client.post("/upload", data={"conversation_id": conversation},
+                       files={"file": (name, data, "application/pdf")})
+
+
+def test_same_file_twice_is_not_indexed_again(client):
+    pdf = make_pdf(["Duplicate check\nThe same bytes uploaded twice are one library file."])
+    first_chat = client.post("/conversations", json={"title": "one"}).json()["id"]
+    second_chat = client.post("/conversations", json={"title": "two"}).json()["id"]
+    first = _upload(client, first_chat, "Notes.pdf", pdf).json()
+    count = len(client.get("/files").json()["files"])
+
+    again = _upload(client, first_chat, "Notes.pdf", pdf)          # same chat: refused
+    assert again.status_code == 409 and "already in this conversation" in again.json()["detail"]
+
+    renamed = _upload(client, second_chat, "Renamed copy.pdf", pdf).json()   # other chat: reused
+    assert renamed["file_id"] == first["file_id"] and renamed["already_in_library"]
+    assert first["file_id"] in client.get(f"/conversations/{second_chat}").json()["attached_file_ids"]
+    assert len(client.get("/files").json()["files"]) == count           # no second copy
+    assert len(list(config.UPLOAD_DIR.glob(f"*Renamed copy.pdf"))) == 0
+
+    client.delete(f"/files/{first['file_id']}")                          # deleted: may come back
+    assert _upload(client, first_chat, "Notes.pdf", pdf).json()["file_id"] != first["file_id"]
+
+
+def test_file_content_serves_the_stored_pdf(client, conversation):
+    pdf = make_pdf(["Serving files\nA card's source opens the stored PDF."])
+    file_id = _upload(client, conversation, "Serve.pdf", pdf).json()["file_id"]
+    response = client.get(f"/files/{file_id}/content")
+    assert response.status_code == 200 and response.content == pdf
+    assert response.headers["content-type"] == "application/pdf"
+    assert response.headers["content-disposition"].startswith("inline")
+    assert client.get("/files/f_missing/content").status_code == 404
+
+
+def test_cards_from_uploads_link_to_the_cited_page():
+    from coursemate.llm import cards
+    assert cards.file_link({"source": "Search.pdf, page 2", "file_id": "f_x"}) == "/files/f_x/content#page=2"
+    assert cards.file_link({"source": "Deck.pptx, slide 4", "file_id": "f_y"}) == "/files/f_y/content"
+    assert cards.file_link({"source": "Some page, section \"Intro\"", "file_id": "f_z"}) is None
+    assert cards.file_link({"source": "Search.pdf, page 2"}) is None
+
+
+def test_deleting_a_file_keeps_its_cards_but_drops_their_link(client):
+    chat = client.post("/conversations", json={"title": "links"}).json()["id"]
+    file_id = _upload(client, chat, "Paths.pdf",
+                      make_pdf(["Linked cards\nDijkstra's algorithm finds the shortest paths from one start "
+                                "node to every other node when all edge weights are non-negative."])).json()["file_id"]
+    db.add_reply_with_cards(chat, "Created 2 flashcards", [
+        {"front": "Q1", "back": "A1", "source": "Paths.pdf, page 1",
+         "source_url": f"/files/{file_id}/content#page=1"},
+        {"front": "Q2", "back": "A2", "source": "Other.pdf, page 1",
+         "source_url": "/files/f_other/content#page=1"}])
+    client.delete(f"/files/{file_id}")
+    kept = {c["front"]: c for c in client.get(f"/conversations/{chat}").json()["cards"]}
+    assert kept["Q1"]["source_url"] is None and kept["Q1"]["source"] == "Paths.pdf, page 1 · file deleted"
+    assert kept["Q2"]["source_url"] == "/files/f_other/content#page=1"            # other file untouched
+
+
+def test_migration_adds_hashes_to_existing_files(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(config, "UPLOAD_DIR", tmp_path / "uploads")
+    monkeypatch.setattr(config, "DATABASE_PATH", tmp_path / "old.db")
+    monkeypatch.setattr(config, "FILES_DB", tmp_path / "files.json")
+    (tmp_path / "uploads").mkdir()
+    (tmp_path / "uploads" / "f_old_Old.pdf").write_bytes(b"old bytes")
+    con = sqlite3.connect(tmp_path / "old.db")         # a version-2 database: no hash column
+    con.executescript(db.SCHEMA.replace("        content_hash TEXT,                          "
+                                        "-- SHA-256 of the stored bytes (duplicates)\n", ""))
+    con.execute("INSERT INTO files (file_id, filename, status, chunks, origin, created_at) "
+                "VALUES ('f_old', 'Old.pdf', 'ready', 1, 'upload', 'x')")
+    con.execute("PRAGMA user_version = 2")
+    con.commit()
+    con.close()
+    db.init_db()
+    assert db.get_file("f_old")["content_hash"] == db.file_hash(tmp_path / "uploads" / "f_old_Old.pdf")
+
+
 def fake_model(cards, explanation):
     """The explanation call is plain text; the cards call asks for JSON (format=...)."""
     def chat(prompt, model=None, **options):

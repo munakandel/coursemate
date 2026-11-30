@@ -87,5 +87,13 @@ export default function useDeck(chats) {
     }
   }
 
-  return { cards, focusId, activeSet, setActiveSet, removed, addSet, toggleDone, remove, undoRemove, clear }
+  // A deleted file's cards stay; their link goes (the backend does the same in the database).
+  const unlinkFile = (fileId) => setCards((items) => items.map((card) =>
+    card.source_url?.startsWith(`/files/${fileId}/`)
+      ? { ...card, source_url: null, source: `${card.source} · file deleted` }
+      : card))
+
+  return {
+    cards, focusId, activeSet, setActiveSet, removed, addSet, toggleDone, remove, undoRemove, clear, unlinkFile,
+  }
 }
