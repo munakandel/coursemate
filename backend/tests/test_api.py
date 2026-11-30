@@ -420,7 +420,7 @@ def test_same_file_twice_is_not_indexed_again(client):
     assert renamed["file_id"] == first["file_id"] and renamed["already_in_library"]
     assert first["file_id"] in client.get(f"/conversations/{second_chat}").json()["attached_file_ids"]
     assert len(client.get("/files").json()["files"]) == count           # no second copy
-    assert len(list(config.UPLOAD_DIR.glob(f"*Renamed copy.pdf"))) == 0
+    assert len(list(config.UPLOAD_DIR.glob("*Renamed copy.pdf"))) == 0
 
     client.delete(f"/files/{first['file_id']}")                          # deleted: may come back
     assert _upload(client, first_chat, "Notes.pdf", pdf).json()["file_id"] != first["file_id"]

@@ -26,7 +26,6 @@ def list_files():
     return {"files": db.list_files()}
 
 
-
 @router.post("/upload")
 def upload(file: UploadFile = File(...), conversation_id: str = Form(...)):
     return sources.add_upload(conversation_id, file.filename, file.file)
