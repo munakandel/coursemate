@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Swiper, SwiperSlide } from 'swiper/react'
 import { Keyboard, A11y } from 'swiper/modules'
 import 'swiper/css'
-import { fileLink } from '../lib/api'
 
 // Every request makes one set: the cards sharing the reply (message_id) that created them.
 export function cardSets(cards) {
@@ -160,16 +159,16 @@ export default function FlashcardDeck({
                       {isRevealed ? (
                         <>
                           <p className="card-content">{card.back}</p>
-                          {card.source_url ? (
-                            <a
-                              className="card-source"
-                              href={fileLink(card.source_url)}
-                              target="_blank"
-                              rel="noreferrer"
-                              onClick={(event) => event.stopPropagation()}
-                            >
-                              {card.source} ↗
-                            </a>
+                          {/* Only webpage sources are links; uploaded files show their citation as text. */}
+                          {card.source_url && !card.source_url.startsWith('/') ? (<a
+                            className="card-source"
+                            href={card.source_url}
+                            target="_blank"
+                            rel="noreferrer"
+                            onClick={(event) => event.stopPropagation()}
+                          >
+                            {card.source} ↗
+                          </a>
                           ) : (
                             <span className="card-source">{card.source}</span>
                           )}
