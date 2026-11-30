@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 
 const STATUS_LABEL = {
-  indexing: 'Indexing…', ready: 'Ready', error: 'Error', uploading: 'Uploading…', fetching: 'Fetching…',
+  waiting: 'Waiting…', indexing: 'Indexing…', ready: 'Ready', error: 'Error', uploading: 'Uploading…',
+  fetching: 'Fetching…',
 }
 const countLabel = (count, noun) => `${count ?? 0} ${noun}${count === 1 ? '' : 's'}`
 
@@ -14,7 +15,7 @@ const fileKind = (file) => {
 
 export default function FilesPanel({
   conversations, activeId, onSelectConversation, onNewConversation, onDeleteConversation,
-  files, attachedIds, opening, onToggleFile, onUpload, onDelete, onAddWebpage,
+  files, filesLoading, attachedIds, opening, onToggleFile, onUpload, onDelete, onAddWebpage,
   googleStatus, onDrivePick, drawerOpen, onCloseDrawer,
 }) {
   const inputRef = useRef(null)
@@ -23,7 +24,9 @@ export default function FilesPanel({
   useEffect(() => { if (drawerOpen) closeRef.current?.focus() }, [drawerOpen])
   const [dragging, setDragging] = useState(false)
   const [pageUrl, setPageUrl] = useState('')
-  const handleFiles = (list) => Array.from(list).forEach(onUpload)
+  // Nothing can be added until the library has loaded (a duplicate couldn't be spotted).
+  const handleFiles = (list) => { if (!filesLoading) Array.from(list).forEach(onUpload) }
+  const openPicker = () => { if (!filesLoading) inputRef.current.click() }
   const submitWebpage = async (event) => {
     event.preventDefault()
     const url = pageUrl.trim()
@@ -65,16 +68,17 @@ export default function FilesPanel({
         <h2>Context files</h2>
       </div>
       <div
-        className={`dropzone ${dragging ? 'dragging' : ''}`}
-        onClick={() => inputRef.current.click()}
-        onDragOver={(event) => { event.preventDefault(); setDragging(true) }}
+        className={`dropzone ${dragging ? 'dragging' : ''} ${filesLoading ? 'disabled' : ''}`}
+        onClick={openPicker}
+        onDragOver={(event) => { event.preventDefault(); if (!filesLoading) setDragging(true) }}
         onDragLeave={() => setDragging(false)}
         onDrop={(event) => {
           event.preventDefault(); setDragging(false); handleFiles(event.dataTransfer.files)
         }}
         role="button"
-        tabIndex={0}
-        onKeyDown={(event) => event.key === 'Enter' && inputRef.current.click()}
+        tabIndex={filesLoading ? -1 : 0}
+        aria-disabled={filesLoading}
+        onKeyDown={(event) => event.key === 'Enter' && openPicker()}
       >
         <span className="dropzone-icon">+</span>
         <span>Drop PDF or PPTX here</span>
@@ -90,7 +94,7 @@ export default function FilesPanel({
       </div>
 
       <div className="drive-actions">
-        <button className="drive-btn" disabled={!googleStatus.configured} onClick={onDrivePick}>
+        <button className="drive-btn" disabled={!googleStatus.configured || filesLoading} onClick={onDrivePick}>
           Add from Google Drive
         </button>
         {googleStatus.configured ? (
@@ -110,12 +114,17 @@ export default function FilesPanel({
             onChange={(event) => setPageUrl(event.target.value)}
             placeholder="https://…"
           />
-          <button disabled={!pageUrl.trim()}>Add</button>
+          <button disabled={!pageUrl.trim() || filesLoading}>Add</button>
         </div>
         <small>Its text becomes a source for this conversation; cards link back to it.</small>
       </form>
 
-      {files.length === 0 ? (
+      {filesLoading ? (
+        <div className="files-loading">
+          <span className="spinner" aria-hidden="true" />
+          Loading files…
+        </div>
+      ) : files.length === 0 ? (
         <p className="empty">No sources yet. Upload course files or paste a webpage link.</p>
       ) : (
         <ul className="file-list">
@@ -141,7 +150,7 @@ export default function FilesPanel({
                   {file.status === 'ready' && ` · ${file.chunks} chunks`}
                 </span>
               </div>
-              {file.status !== 'uploading' && file.status !== 'fetching' && (
+              {!['waiting', 'uploading', 'fetching'].includes(file.status) && (
                 <button className="icon-btn" onClick={() => onDelete(file)} aria-label={`Delete ${file.filename}`}>
                   ×
                 </button>
