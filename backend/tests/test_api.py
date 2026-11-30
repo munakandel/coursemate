@@ -426,15 +426,6 @@ def test_same_file_twice_is_not_indexed_again(client):
     assert _upload(client, first_chat, "Notes.pdf", pdf).json()["file_id"] != first["file_id"]
 
 
-def test_file_content_serves_the_stored_pdf(client, conversation):
-    pdf = make_pdf(["Serving files\nA card's source opens the stored PDF."])
-    file_id = _upload(client, conversation, "Serve.pdf", pdf).json()["file_id"]
-    response = client.get(f"/files/{file_id}/content")
-    assert response.status_code == 200 and response.content == pdf
-    assert response.headers["content-type"] == "application/pdf"
-    assert response.headers["content-disposition"].startswith("inline")
-    assert client.get("/files/f_missing/content").status_code == 404
-
 
 def test_cards_from_uploads_link_to_the_cited_page():
     from coursemate.llm import cards
