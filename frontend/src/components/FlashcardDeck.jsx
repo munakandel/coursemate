@@ -86,9 +86,9 @@ export default function FlashcardDeck({
             {opening ? (
               <p role="status">Opening chat…</p>
             ) : cards.length === 0 ? (
-              <><div className="ghost-card" /><p>Generated flashcards will appear here.</p></>
+              <><div className="ghost-card" /><p>Flashcards appear here</p></>
             ) : (
-              <p>You have reviewed every card here. You can show reviewed cards below.</p>
+              <p>All cards reviewed</p>
             )}
           </div>
         ) : (

@@ -43,7 +43,6 @@ export default function App() {
     <div className="app">
       <header className="topbar">
         <h1>Course<span>Mate</span></h1>
-        <p>Your course material, one flashcard at a time</p>
         <button className="library-toggle" onClick={() => setLibraryOpen(true)} aria-expanded={libraryOpen}>
           ☰ Library
         </button>

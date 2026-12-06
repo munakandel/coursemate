@@ -25,7 +25,7 @@ export default function ChatPanel({ messages, loading, opening, onAsk, setIds, o
       <div className="messages">
         {opening && <p className="empty" role="status">Opening chat…</p>}
         {!opening && messages.length === 0 && (
-          <p className="empty">Ask anything about your uploaded files. Answers appear as flashcards.</p>
+          <p className="empty">Ask about your files</p>
         )}
         {messages.map((m) => {
           const opensSet = m.kind === 'success' && setIds?.has(m.id)

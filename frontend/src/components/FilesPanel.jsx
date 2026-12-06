@@ -82,7 +82,6 @@ export default function FilesPanel({
       >
         <span className="dropzone-icon">+</span>
         <span>Drop PDF or PPTX here</span>
-        <small>Uploads attach to this conversation</small>
         <input
           ref={inputRef}
           type="file"
@@ -93,16 +92,13 @@ export default function FilesPanel({
         />
       </div>
 
-      <div className="drive-actions">
-        <button className="drive-btn" disabled={!googleStatus.configured || filesLoading} onClick={onDrivePick}>
-          Add from Google Drive
-        </button>
-        {googleStatus.configured ? (
-          <small>You pick one file in Google’s window; CourseMate only gets that file.</small>
-        ) : (
-          <small>To enable: add {(googleStatus.missing || []).join(' and ') || 'the Google setup'}.</small>
-        )}
-      </div>
+      {googleStatus.configured && (
+        <div className="drive-actions">
+          <button className="drive-btn" disabled={filesLoading} onClick={onDrivePick}>
+            Add from Google Drive
+          </button>
+        </div>
+      )}
 
       <form className="webpage-form" onSubmit={submitWebpage}>
         <label htmlFor="webpage-url">Add a webpage</label>
@@ -116,7 +112,6 @@ export default function FilesPanel({
           />
           <button disabled={!pageUrl.trim() || filesLoading}>Add</button>
         </div>
-        <small>Its text becomes a source for this conversation; cards link back to it.</small>
       </form>
 
       {filesLoading ? (
@@ -125,7 +120,7 @@ export default function FilesPanel({
           Loading files…
         </div>
       ) : files.length === 0 ? (
-        <p className="empty">No sources yet. Upload course files or paste a webpage link.</p>
+        <p className="empty">No files yet</p>
       ) : (
         <ul className="file-list">
           {files.map((file) => (

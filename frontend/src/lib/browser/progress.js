@@ -32,7 +32,7 @@ export const progress = {
   step(label, done, total) { if (total > 16) show(`${label}: ${done} of ${total} passages`, done / total) },
   model(fraction, text) {
     const first = /fetch|download|loading model from cache/i.test(text || '')
-    show(first ? `Getting the language model ready: ${Math.round(fraction * 100)}% (downloads once, then it’s saved in your browser)` : 'Starting the language model…', fraction)
+    show(first ? `Loading model: ${Math.round(fraction * 100)}%` : 'Starting the language model…', fraction)
   },
   say(text) { show(text, 1) },
   done() { hideSoon() },
