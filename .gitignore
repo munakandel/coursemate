@@ -27,3 +27,10 @@ eval/results/
 /reports/
 /coursemate.zip
 /AGENT.md
+
+# Online demo build output (made by .github/workflows/pages.yml)
+deploy/.build/
+frontend/public/demo/
+deploy/node_modules/
+deploy/package.json
+deploy/package-lock.json

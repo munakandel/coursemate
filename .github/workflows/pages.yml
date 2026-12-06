@@ -1,0 +1,56 @@
+name: Publish the online demo
+
+# Builds the browser-only version of CourseMate (COURSEMATE_BROWSER=1) and publishes it to
+# GitHub Pages. The sample lectures in demo_files/ are chunked with the backend's own
+# ingestion code and embedded with the same model the browser uses, so the demo opens ready.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    env:
+      ONNXRUNTIME_NODE_INSTALL_CUDA: skip
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Chunk the sample lectures with the backend's ingestion code
+        run: |
+          pip install "pymupdf>=1.24,<3" "python-pptx>=0.6.23,<2" certifi
+          python deploy/demo_chunks.py
+      - name: Embed them with the browser's search model
+        working-directory: deploy
+        run: |
+          npm init -y > /dev/null
+          npm install @huggingface/transformers@3.8.1
+          node embed_demo.mjs
+      - name: Build the browser version
+        working-directory: frontend
+        run: |
+          npm ci
+          COURSEMATE_BROWSER=1 COURSEMATE_BASE=/${{ github.event.repository.name }}/ npm run build
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: frontend/dist
+      - id: deployment
+        uses: actions/deploy-pages@v4

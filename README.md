@@ -2,6 +2,10 @@
 
 A local RAG-based teaching assistant. Upload course PDFs and PPTX files (or paste a webpage link), ask questions, and study generated question/answer flashcards. Every card cites the page, slide or webpage section it came from. Conversations, messages, file attachments, and flashcard progress are saved in SQLite.
 
+**Try it online:** [munakandel.github.io/coursemate](https://munakandel.github.io/coursemate/). The online demo runs entirely in your browser: files, chats and cards stay on your computer, and the language model (Qwen 2.5 3B by default) runs on your graphics chip through WebLLM. It needs a recent Chrome or Edge on a computer (or Safari 26 on a Mac) and downloads the model once (about 1.7 GB). Three sample AI lectures are ready to try. Webpages and Google Drive import need the local version.
+
+How the demo is built: `frontend/src/lib/browser/` ports the backend's pipeline to JavaScript (same request parser, hybrid search, prompts and card checks), and `COURSEMATE_BROWSER=1 npm run build` swaps it in for `src/lib/api.js`. `.github/workflows/pages.yml` publishes it on every push to `main`. The local app is unchanged.
+
 The application stack is free and open source and runs locally. The only outside requests are the webpages you choose to add (and Google Drive, if you connect it).
 
 ## Folder structure
